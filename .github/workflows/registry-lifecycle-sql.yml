@@ -47,6 +47,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261115073011_contract_registry_foundation.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261115073735_contract_registry_registration.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261129152500_contract_registry_lifecycle.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261129153500_contract_registry_access_requests.sql
       - name: Registry SQL acceptance and prior regression tests
         env:
           PGPORT: ${{ job.services.postgres.ports[5432] }}
@@ -55,3 +56,4 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a1a.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a1b.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a2b.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a2c.sql

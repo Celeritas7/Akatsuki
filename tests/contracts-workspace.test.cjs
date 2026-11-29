@@ -268,3 +268,91 @@ test('A2B pins writes, locks duplicates, refreshes successful actions and preser
   assert.equal(c.state.managedEditor,null);assert.equal(c.state.managedRows[0].revision,1);assert.match(c.state.managedMessage,/Draft saved/);
   c.editVersion('spec','stale',ticket,epoch);assert.equal(c.state.managedEditor,null);
 });
+
+const requestId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', requestsTable='akatsuki_contract_requests';
+const requestRow=(overrides={})=>({user_id:owner,request_id:requestId,app_key:'app-1',service_key:'one',contract_key:'lex',version:'1.0.0',requested_scopes:['content.read'],purpose:'Study',status:'requested',revision:0,requested_at:'2026-11-29T00:00:00Z',reviewed_by:null,decided_by:null,...overrides});
+const requestEditor=(overrides={})=>({action:'submit',id:requestId,app:'app-1',service:'one',target:'lex@1.0.0',scopes:'content.read\nprogress.read_own',purpose:'Study',...overrides});
+test('A2C validates request payloads, scope labels, notes and exact revision without accepting owner or grant fields',()=>{
+  const result=view.requestChange(requestEditor({user_id:'other',status:'approved',grant:true}));
+  assert.deepEqual(result,{action:'submit',request_id:requestId,expected_revision:null,payload:{app_key:'app-1',service_key:'one',contract_key:'lex',version:'1.0.0',requested_scopes:['content.read','progress.read_own'],purpose:'Study'}});
+  for(const bad of [{target:'lex@01.0.0'},{target:'lex@^1.0.0'},{app:''},{scopes:'*'},{scopes:'content.read\ncontent.read'},{scopes:'content.read\nprivate.*'},{scopes:Array(17).fill('content.read').join('\n')},{purpose:' '}])assert.throws(()=>view.requestChange(requestEditor(bad)));
+  const review=view.requestChange({action:'review',id:requestId,revision:0,note:' Reviewed ',scopes:'*',owner:'foreign'});
+  assert.deepEqual(review,{action:'review',request_id:requestId,expected_revision:0,payload:{note:'Reviewed'}});
+  assert.throws(()=>view.requestChange({action:'approve',id:requestId,revision:0,note:'approve'}),/revision/);
+  assert.throws(()=>view.requestChange({action:'reject',id:requestId,revision:1,note:' '}),/note/);
+  assert.equal(view.allowedRequestAction('review',requestRow()),true);
+  assert.equal(view.allowedRequestAction('approve',requestRow()),false);
+  assert.equal(view.allowedRequestAction('approve',requestRow({status:'reviewed',revision:1})),true);
+  assert.equal(view.allowedRequestAction('reject',requestRow({status:'approved',revision:2})),false);
+});
+test('A2C owner-filtered complete request reads and published-only targets fail closed',async()=>{
+  const row=requestRow(),c=fixture({[requestsTable]:{data:[row],count:1}});
+  assert.equal((await Registry(c,{owner}).listRequests())[0].request_id,requestId);
+  assert(c.calls.some(x=>x[0]===requestsTable&&x[1]==='eq'&&x[2]==='user_id'&&x[3]===owner));
+  assert.throws(()=>Registry(c).listRequests(),/Owner/);
+  for(const bad of [requestRow({user_id:'owner-b'}),requestRow({status:'reviewed',revision:1,reviewed_by:'owner-b'}),requestRow({status:'approved',revision:1}),requestRow({requested_scopes:null})]){
+    await assert.rejects(()=>Registry(fixture({[requestsTable]:{data:[bad],count:1}}),{owner}).listRequests(),e=>e.code==='AK_SCOPE');
+  }
+  assert.equal((await view.adapter(Registry).requests(fixture({[requestsTable]:{data:[row],count:251}}),owner)).status,'error');
+  assert.equal((await view.adapter(Registry).requests(fixture({[requestsTable]:{data:null,error:{code:'42P01'}}}),owner)).status,'unavailable');
+  const targets=await view.adapter(Registry).requestVersions(fixture({[versions]:{data:[version('one','published'),version('one','deprecated')],count:2}}),'one',owner);
+  assert.equal(targets.status,'ready');assert.equal(targets.versions.length,1);assert.equal(targets.versions[0].lifecycle,'published');
+});
+test('A2C calls only the narrow request RPC and verifies acknowledgement',async()=>{
+  const change=view.requestChange({action:'approve',id:requestId,revision:1,note:'metadata only'}),calls=[];
+  let response={data:{request_id:requestId,action:'approve',status:'approved',revision:2}};
+  const client={from(){throw Error('No direct table DML')},rpc:async(name,args)=>{calls.push([name,args]);return response}};
+  const a=view.adapter(Registry);
+  assert.match((await a.changeRequest(client,change,owner)).message,/No service access was granted/);
+  assert.deepEqual(calls[0],['akatsuki_contract_request_change',{p_action:'approve',p_request_id:requestId,p_expected_revision:1,p_payload:{note:'metadata only'}}]);
+  response={data:{...response.data,revision:1}};
+  assert.match((await a.changeRequest(client,change,owner)).message,/not confirmed/);
+  for(const [code,pattern] of [['23505',/already exists/],['40001',/changed/],['55000',/transition rejected/],['PGRST202',/not deployed/],['42501',/access denied/]]){
+    response={error:{code}};assert.match((await a.changeRequest(client,change,owner)).message,pattern);
+  }
+});
+function accessLogic(adapter,extraWindow={}){
+  const c=registrationLogic(adapter,extraWindow);
+  c.state.contractApps=[app('app-1')];c.state.contractServices=[service('one'),service('two')];c.state.contractsTab='requests';
+  c.state.accessStatus='ready';c.state.accessRows=[requestRow()];c.newRequestId=()=>requestId;
+  return c;
+}
+test('A2C stale version reads, cancelled editors and account A-B-A write acknowledgements cannot repopulate requests',async()=>{
+  const reads=[];let resolveWrite,refreshes=0;
+  const c=accessLogic({requestVersions:(_c,key)=>new Promise(resolve=>reads.push({key,resolve})),
+    changeRequest:()=>new Promise(r=>resolveWrite=r),requests:async()=>{refreshes++;return {status:'ready',requests:[]}}});
+  c.registrationClient=()=>({});
+  c.openAccess('submit',null,c.accountTicket(),c._accessEpoch);
+  const ticket=c.accountTicket(),epoch=c._accessEpoch;
+  const a=c.selectAccessService('one',ticket,epoch),b=c.selectAccessService('two',ticket,epoch);
+  reads[1].resolve({status:'ready',versions:[version('two','published')]});await b;
+  reads[0].resolve({status:'ready',versions:[version('one','published')]});await a;
+  assert.equal(c.state.accessEditor.service,'two');assert.equal(c.state.accessVersions[0].service_key,'two');
+  c.cancelAccess(ticket,epoch);c.editAccess('purpose','stale',ticket,epoch);assert.equal(c.state.accessEditor,null);
+  c.openAccess('review',c.state.accessRows[0],c.accountTicket(),c._accessEpoch);
+  c.editAccess('note','review',c.accountTicket(),c._accessEpoch);
+  const write=c.submitAccess(c.accountTicket(),c._accessEpoch);
+  c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+  c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
+  clearTimeout(c._contractsQueued);
+  resolveWrite({status:'ready',message:'old secret'});await write;
+  assert.equal(c.state.accessEditor,null);assert.equal(c.state.accessRows.length,0);assert.equal(c.state.accessMessage,'');assert.equal(refreshes,0);
+});
+test('A2C pins submission token, prevents double-clicks, preserves failed notes and refreshes confirmed decisions',async()=>{
+  let writes=0,resolve,tokenReader;
+  const c=accessLogic({changeRequest:async(client,change)=>{writes++;assert.equal(change.action,'review');assert.equal(await client.accessToken(),'token-a');return new Promise(r=>resolve=r)},
+    requests:async()=>({status:'ready',requests:[requestRow({status:'reviewed',revision:1,reviewed_by:owner})]})},{
+    AKATSUKI_CONFIG:{SUPABASE_URL:'https://fixture.invalid',SUPABASE_ANON_KEY:'fixture'},
+    supabase:{createClient(_u,_k,options){tokenReader=options.accessToken;return {accessToken:tokenReader}}}
+  });
+  c.openAccess('review',c.state.accessRows[0],c.accountTicket(),c._accessEpoch);
+  const ticket=c.accountTicket(),epoch=c._accessEpoch;
+  await c.submitAccess(ticket,epoch);assert.equal(writes,0);
+  c.editAccess('note','Reviewed metadata',ticket,epoch);
+  const first=c.submitAccess(ticket,epoch);await c.submitAccess(ticket,epoch);assert.equal(writes,1);
+  await new Promise(r=>setImmediate(r));resolve({status:'error',message:'request changed'});await first;
+  assert.equal(c.state.accessEditor.note,'Reviewed metadata');assert.equal(c.state.accessBusy,false);
+  const second=c.submitAccess(ticket,epoch);await new Promise(r=>setImmediate(r));resolve({status:'ready',message:'Owner review recorded'});await second;
+  assert.equal(c.state.accessEditor,null);assert.equal(c.state.accessRows[0].revision,1);assert.match(c.state.accessMessage,/Owner review/);
+  c.editAccess('note','stale',ticket,epoch);assert.equal(c.state.accessEditor,null);
+});

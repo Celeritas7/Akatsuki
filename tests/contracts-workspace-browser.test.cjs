@@ -22,6 +22,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         ],
         akatsuki_contract_apps:[{user_id:owner,app_key:'fixture-app',name:'Fixture App',lifecycle:'proposed',offline_capable:true}],
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
+        akatsuki_contract_requests:[],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
       const session={user:{id:owner,email:'fixture@example.test'},access_token:'fixture-token'};
@@ -50,6 +51,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         return {...client,rpc:async(name,args)=>{
           if(await options.accessToken()!=='fixture-token')throw Error('Unexpected account token');
           fixtureWrites.push(name);
+          if(name==='akatsuki_contract_request_change'){
+            if(window.fixtureAccessMissing)return {error:{code:'PGRST202'}};
+            const {p_action:action,p_request_id:request_id,p_expected_revision:revision,p_payload:payload}=args;
+            const rows=data.akatsuki_contract_requests;
+            let row=rows.find(r=>r.request_id===request_id);
+            if(action==='submit'){
+              if(row||rows.some(r=>['requested','reviewed'].includes(r.status)&&['app_key','service_key','contract_key','version'].every(k=>r[k]===payload[k])))return {error:{code:'23505'}};
+              row={...payload,user_id:owner,request_id,status:'requested',revision:0,requested_at:'2026-11-29T00:00:00Z'};rows.push(row);
+            }else{
+              if(!row||row.revision!==revision)return {error:{code:'40001'}};
+              if(action==='review'&&row.status==='requested'){
+                row.status='reviewed';row.revision=1;row.reviewed_by=owner;row.reviewed_at='2026-11-29T01:00:00Z';row.review_note=payload.note;
+              }else if(['approve','reject'].includes(action)&&row.status==='reviewed'){
+                row.status=action==='approve'?'approved':'rejected';row.revision=2;row.decided_by=owner;row.decided_at='2026-11-29T02:00:00Z';row.decision_note=payload.note;
+              }else return {error:{code:'55000'}};
+            }
+            return {data:{action,request_id,status:row.status,revision:row.revision}};
+          }
           if(name==='akatsuki_contract_version_change'){
             if(window.fixtureLifecycleMissing)return {error:{code:'PGRST202'}};
             const {p_action:action,p_service_key:service_key,p_contract_key:contract_key,p_version:version,p_expected_revision:revision,p_specification:spec}=args;
@@ -274,7 +293,67 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await library.getByText('Specification and digest',{exact:true}).click();
     await library.getByText(/updated/).waitFor();
     assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_version_change').length),7);
+    // A2C: exact published version selection, scoped declarations and recorded decisions.
+    await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
+    const access=page.getByRole('region',{name:'Access request workspace'});
+    await access.getByText('Registry approval does not enable service access.',{exact:true}).waitFor();
+    await access.getByText('No access requests yet.',{exact:true}).waitFor();
+    await access.getByRole('button',{name:'New access request'}).click();
+    const requestForm=access.getByRole('region',{name:'Access request editor'});
+    const combos=requestForm.getByRole('combobox');
+    await combos.nth(0).selectOption('new-app');
+    await combos.nth(1).selectOption('new-service');
+    await requestForm.getByText('No eligible published versions for this service.',{exact:true}).waitFor();
+    assert.equal(await combos.nth(2).isDisabled(),true);
+    await combos.nth(1).selectOption('fixture-service');
+    await combos.nth(2).selectOption('fixture-contract@1.0.0');
+    const scopes=requestForm.getByLabel(/Requested scope labels/),purpose=requestForm.getByLabel('Purpose (required)');
+    await scopes.fill('*');await purpose.fill('Approved test purpose');
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    await access.getByText(/explicit resource.operation labels/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),0);
+    await scopes.fill('content.read\nprogress.read_own');
+    await fits('Access request editor 320');
+    await page.evaluate(()=>window.fixtureAccessMissing=true);
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    await access.getByText(/Access request workflow is not deployed/).waitFor();
+    assert.equal(await purpose.inputValue(),'Approved test purpose');
+    await page.evaluate(()=>window.fixtureAccessMissing=false);
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    const approvalCard=access.getByRole('article').filter({hasText:'Approved test purpose'});
+    await approvalCard.getByText('Status: requested · Revision 0',{exact:true}).waitFor();
+    assert.equal(await approvalCard.getByRole('button',{name:'Approve in registry'}).count(),0);
+    await approvalCard.getByRole('button',{name:'Review request'}).click();
+    const note=requestForm.getByLabel(/Review or decision note/);
+    await note.fill('Reviewed metadata');
+    await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
+    await approvalCard.getByText('Status: reviewed · Revision 1',{exact:true}).waitFor();
+    await approvalCard.getByRole('button',{name:'Approve in registry'}).click();
+    await note.fill('Registry decision only');
+    await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
+    await approvalCard.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
+    await access.getByText(/No service access was granted/).waitFor();
+    await approvalCard.getByText('Review and decision record',{exact:true}).click();
+    await approvalCard.getByText('Decision note: Registry decision only',{exact:true}).waitFor();
+    assert.equal(await approvalCard.getByRole('button',{name:'Approve in registry'}).count(),0);
+    await access.getByRole('button',{name:'New access request'}).click();
+    await combos.nth(0).selectOption('new-app');await combos.nth(1).selectOption('fixture-service');
+    await combos.nth(2).selectOption('fixture-contract@1.0.0');
+    await scopes.fill('content.read');await purpose.fill('Rejected test purpose');
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    const rejectionCard=access.getByRole('article').filter({hasText:'Rejected test purpose'});
+    await rejectionCard.getByRole('button',{name:'Review request'}).click();
+    await note.fill('Reviewed second request');await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
+    await rejectionCard.getByRole('button',{name:'Reject in registry'}).click();
+    await note.fill('Registry rejection reason');await requestForm.getByRole('button',{name:'Confirm registry rejection'}).click();
+    await rejectionCard.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
+    await access.getByRole('button',{name:'Refresh requests'}).click();
+    await approvalCard.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
+    await rejectionCard.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),7);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),18);
     assert.deepEqual(errors,[]);
+    console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
     console.log('PASS A2B real runtime: create, private draft, review, edit/re-review, missing RPC retry, publish, deprecate, mobile fit');
     console.log('PASS A2A real runtime: registration validation, app and service creation, duplicate protection, missing RPC retry, mobile fit');
     console.log('PASS UI-3 real runtime: mobile and desktop navigation, search, service versions, specification, missing-schema isolation, no registry writes');
