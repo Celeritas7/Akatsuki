@@ -1557,8 +1557,8 @@ class Component extends DCLogic {
     // hub
     const isHub = S.view === 'hub';
     const isToday=S.view==='today', isReminders=S.view==='reminders', isDaily=['channel','board','standing'].includes(S.view);
-    const today=window.AkatsukiToday?.visible(S.today,S.session?.user?.id);
-    const todayReady=!!today && S.todayStatus==='ready' && navigator.onLine!==false;
+    const todaySnapshot=window.AkatsukiToday?.visible(S.today,S.session?.user?.id);
+    const todayReady=!!todaySnapshot && S.todayStatus==='ready' && navigator.onLine!==false;
     const current=(on)=>on?'page':'false';
     const apps = S.apps || this.HUB_APPS;
     const reg = S.reg || this.REG0;
@@ -1717,8 +1717,8 @@ class Component extends DCLogic {
       goDaily:()=>this.selectView(S.dailyView||'channel'),goHub:()=>this.selectView('hub'),goContracts:()=>this.selectView('hub',true),
       reminderDisabled:!S.session||!window.AkatsukiBroadcastPanel,
       openReminders:()=>this.showReminderPanel(),newReminder:()=>this.showReminderPanel(true),refreshToday:()=>this.loadToday(),
-      todayReady,todayGroups:todayReady?today.groups:[],todayCompleted:todayReady?today.completed:'—',
-      todayStatus:todayReady?'Shared reminders · refreshed '+new Date(today.updated).toLocaleTimeString() :
+      todayReady,todayGroups:todayReady?todaySnapshot.groups:[],todayCompleted:todayReady?todaySnapshot.completed:'—',
+      todayStatus:todayReady?'Shared reminders · refreshed '+new Date(todaySnapshot.updated).toLocaleTimeString() :
         !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
       contractsExpanded: !!S.contractsExpanded, toggleContracts: () => this.toggleContracts(),
       contractsToggleLabel: S.contractsExpanded ? 'Hide contracts' : 'View contracts', reloadContracts: () => this.loadContracts(),

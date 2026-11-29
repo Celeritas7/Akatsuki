@@ -11,12 +11,19 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Node regression tests
-        run: node --test tests/*.test.cjs
-      - name: Existing reminder DOM tests
+      - name: Install isolated browser test dependencies
         run: |
-          npm install --no-save --ignore-scripts happy-dom@20.8.4
-          node tests/broadcast-dom.test.mjs
+          npm install --no-save --ignore-scripts happy-dom@20.8.4 playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Node and existing browser regression tests
+        run: |
+          export CHROMIUM_PATH="$(node -p 'require("playwright").chromium.executablePath()')"
+          node --test tests/*.test.cjs
+      - name: Existing reminder DOM tests
+        run: node tests/broadcast-dom.test.mjs
