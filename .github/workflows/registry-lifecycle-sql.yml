@@ -22,7 +22,6 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       PGHOST: 127.0.0.1
-      PGPORT: ${{ job.services.postgres.ports[5432] }}
       PGUSER: postgres
       PGPASSWORD: disposable-a2b-fixture
       PGDATABASE: akatsuki_a2b_fixture
@@ -32,6 +31,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Apply only registry migrations to disposable PostgreSQL
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 <<'SQL'
@@ -47,6 +48,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261115073735_contract_registry_registration.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261129152500_contract_registry_lifecycle.sql
       - name: Registry SQL acceptance and prior regression tests
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a1a.sql
