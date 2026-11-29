@@ -13,6 +13,13 @@
       akatsuki_contract_services: 'user_id,service_key,name,lifecycle,maintainer,identity_realms,discovery_url,endpoint_url,updated_at',
       akatsuki_contract_versions: 'user_id,service_key,contract_key,version,lifecycle,specification,specification_sha256,published_at,deprecated_at'
     };
+    const versionMetadata='user_id,service_key,contract_key,version,lifecycle,specification_sha256,published_at,deprecated_at';
+    const versionTextColumns=versionMetadata+',specification_text';
+    const versionTable='akatsuki_contract_versions',versionTextView='akatsuki_contract_version_text';
+    const validService=key=>typeof key==='string'&&/^[a-z0-9][a-z0-9_-]{1,63}$/.test(key);
+    const validVersionIdentity=(row,key)=>row.service_key===key&&typeof row.contract_key==='string'&&typeof row.version==='string';
+    const discoverable=(row,key)=>validVersionIdentity(row,key)&&['published','deprecated'].includes(row.lifecycle);
+    const publishedQuery=key=>q=>q.eq('service_key',key).in('lifecycle',['published','deprecated']).order('contract_key').order('version');
     async function query(table, configure, validate = () => true, selectedColumns = columns[table]) {
       const q = owner ? client.from(table).select(selectedColumns, {count:'exact'}).eq('user_id',owner)
         : client.from(table).select('*');
@@ -62,22 +69,29 @@
         if(error)throw error;
         return data;
       },
-      // Separate owner-only management read. Keep the discovery API unchanged.
+      // R2B: browser management and library use canonical text. The A1B
+      // legacy listContracts helper remains available to existing consumers.
       listManagedContracts: serviceKey => {
-        if (!owner || typeof serviceKey!=='string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(serviceKey))
-          throw new Error('Owner and valid service key required');
-        return query('akatsuki_contract_versions',q=>q.eq('service_key',serviceKey).order('contract_key').order('version'),
-          row=>row.service_key===serviceKey && ['draft','published','deprecated','retired'].includes(row.lifecycle) &&
-            typeof row.contract_key==='string' && typeof row.version==='string' &&
-            Number.isInteger(row.revision) && row.revision>=0 &&
-            row.specification && typeof row.specification==='object' && !Array.isArray(row.specification),
-          columns.akatsuki_contract_versions+',revision,reviewed_at,reviewed_sha256');
+        if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
+        return query(versionTextView,q=>q.eq('service_key',serviceKey).order('contract_key').order('version'),
+          row=>validVersionIdentity(row,serviceKey)&&['draft','published','deprecated','retired'].includes(row.lifecycle)&&
+            Number.isInteger(row.revision)&&row.revision>=0&&typeof row.specification_text==='string',
+          versionTextColumns+',revision,reviewed_at,reviewed_sha256');
+      },
+      listExactContracts: serviceKey => {
+        if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
+        return query(versionTextView,publishedQuery(serviceKey),
+          row=>discoverable(row,serviceKey)&&typeof row.specification_text==='string',versionTextColumns);
+      },
+      listContractMetadata: serviceKey => {
+        if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
+        return query(versionTable,publishedQuery(serviceKey),row=>discoverable(row,serviceKey),versionMetadata);
       },
       changeVersion: async change => {
         if (!owner) throw new Error('Owner required');
-        const {data,error}=await client.rpc('akatsuki_contract_version_change',{
+        const {data,error}=await client.rpc('akatsuki_contract_version_change_text',{
           p_action:change.action,p_service_key:change.service_key,p_contract_key:change.contract_key,
-          p_version:change.version,p_expected_revision:change.expected_revision,p_specification:change.specification
+          p_version:change.version,p_expected_revision:change.expected_revision,p_specification_text:change.specification_text
         });
         if(error)throw error;
         return data;

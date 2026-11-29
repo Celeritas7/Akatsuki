@@ -14,7 +14,7 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
 select public.akatsuki_contract_register('app','{"app_key":"pilot-app","name":"Pilot App"}');
 select public.akatsuki_contract_register('service','{"service_key":"pilot-service","name":"Pilot Service"}');
-select public.akatsuki_contract_version_change('create','pilot-service','sample-v1','1.0.0',null,'{"resources":["content"]}');
+select public.akatsuki_contract_version_change_text('create','pilot-service','sample-v1','1.0.0',null,'{"resources":["content"]}');
 do $$
 declare
   id uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -28,8 +28,8 @@ begin
     perform public.akatsuki_contract_request_change('submit',id,null,payload);
     raise exception 'Draft target accepted';
   exception when object_not_in_prerequisite_state then null; end;
-  perform public.akatsuki_contract_version_change('review','pilot-service','sample-v1','1.0.0',0,null);
-  perform public.akatsuki_contract_version_change('publish','pilot-service','sample-v1','1.0.0',1,null);
+  perform public.akatsuki_contract_version_change_text('review','pilot-service','sample-v1','1.0.0',0,'{"resources": ["content"]}');
+  perform public.akatsuki_contract_version_change_text('publish','pilot-service','sample-v1','1.0.0',1,'{"resources": ["content"]}');
   registry_before:=jsonb_build_object(
     'apps',(select jsonb_agg(to_jsonb(a) order by a.app_key) from public.akatsuki_contract_apps a),
     'services',(select jsonb_agg(to_jsonb(s) order by s.service_key) from public.akatsuki_contract_services s),
@@ -90,7 +90,7 @@ begin
   exception when object_not_in_prerequisite_state then null; end;
   perform public.akatsuki_contract_request_change('submit',id2,null,payload);
   perform public.akatsuki_contract_request_change('review',id2,0,'{"note":"Second review"}');
-  perform public.akatsuki_contract_version_change('deprecate','pilot-service','sample-v1','1.0.0',2,null);
+  perform public.akatsuki_contract_version_change_text('deprecate','pilot-service','sample-v1','1.0.0',2,null);
   registry_before:=jsonb_build_object(
     'apps',(select jsonb_agg(to_jsonb(a) order by a.app_key) from public.akatsuki_contract_apps a),
     'services',(select jsonb_agg(to_jsonb(s) order by s.service_key) from public.akatsuki_contract_services s),
