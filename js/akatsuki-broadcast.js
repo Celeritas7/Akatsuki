@@ -63,10 +63,11 @@
     if (!supabase || !app) throw new Error('AkatsukiBroadcast(supabase, appId)');
     let rows = [], timer = null, nextTimer = null, host = null, root = null, shownId = null, busy = false, bodyOverflow = null;
     const seen = new Set(), receipts = new Set(), receiptPending = new Set();
-    const chan = 'BroadcastChannel' in window ? new BroadcastChannel('akatsuki-broadcast') : null;
-    if (chan) chan.onmessage = () => read();
+    let chan=null, running=false, generation=0;
+    const active=()=>running&&(typeof opts.isCurrent!=='function'||opts.isCurrent());
+    const current=g=>active()&&g===generation;
 
-    function due() { const now = Date.now(); return rows.filter(r => Date.parse(r.show_at) <= now && (!r.condition_valid_until || Date.parse(r.condition_valid_until)>now)); }
+    function due() { if(!active())return [];const now = Date.now(); return rows.filter(r => Date.parse(r.show_at) <= now && (!r.condition_valid_until || Date.parse(r.condition_valid_until)>now)); }
 
     function lock(on) {
       const b = document.body; if (!b) return;
@@ -86,14 +87,15 @@
     function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 
     function recordShown(list) {
-      if (document.visibilityState === 'hidden') return;
+      if(!active()||document.visibilityState==='hidden')return;
+      const g=generation;
       for (const b of list) {
         const key = b.id + ':' + b.show_at;
         if (receipts.has(key) || receiptPending.has(key)) continue;
         receiptPending.add(key);
-        Promise.resolve().then(() => supabase.rpc('akatsuki_broadcast_shown', {p_id:b.id,p_show_at:b.show_at,p_app:app}))
-          .then(r => { if (!r.error) receipts.add(key); })
-          .catch(() => {}).finally(() => receiptPending.delete(key));
+        Promise.resolve().then(()=>current(g)?supabase.rpc('akatsuki_broadcast_shown',{p_id:b.id,p_show_at:b.show_at,p_app:app}):null)
+          .then(r=>{if(current(g)&&r&&!r.error)receipts.add(key);})
+          .catch(()=>{}).finally(()=>{if(current(g))receiptPending.delete(key);});
       }
     }
 
@@ -169,22 +171,25 @@
       });
       root.appendChild(veil);
       shownId = signature;
-      setTimeout(() => root?.querySelector('button')?.focus(), 30);
+      const g=generation;setTimeout(()=>{if(current(g))root?.querySelector('button')?.focus();},30);
       for (const b of list) {
         if (!seen.has(b.id + b.show_at)) { seen.add(b.id + b.show_at); try { navigator.vibrate?.([200, 100, 200]); } catch { /* requires interaction */ } }
       }
     }
 
     async function act(b, call, err, row) {
-      if (busy) return;
+      if(!active()||busy||!row.isConnected||!rows.includes(b))return;
+      const g=generation;
       busy = true; ++readVersion; err.textContent = ''; row.querySelectorAll('button').forEach(x => (x.disabled = true));
       try {
-        const { error } = await call();
-        if (error) throw error;
+        const {error}=await call();
+        if(!current(g))return;
+        if(error)throw error;
         rows = rows.filter(r => r.id !== b.id);
         if (chan) chan.postMessage({ id: b.id });
         busy = false; render(); read();
       } catch (e) {
+        if(!current(g))return;
         busy = false;
         row.querySelectorAll('button').forEach(x => (x.disabled = false));
         err.textContent = (navigator.onLine === false ? 'Offline — ' : 'Could not save — ') + (e.message || e) + '. Try again.';
@@ -192,22 +197,24 @@
     }
 
     function arm() {
-      clearTimeout(nextTimer); nextTimer = null;
-      const now = Date.now();
+      clearTimeout(nextTimer);nextTimer=null;
+      if(!active())return;
+      const g=generation,now=Date.now();
       const next = rows.flatMap(r => [Date.parse(r.show_at), Date.parse(r.condition_valid_until)]).filter(t => t > now).sort((a, b) => a - b)[0];
-      if (next) nextTimer = setTimeout(() => { render(); arm(); read(); }, Math.min(next - now + 50, 2 ** 31 - 1));
+      if (next) nextTimer = setTimeout(() => {if(current(g)){render();arm();read();}}, Math.min(next - now + 50, 2 ** 31 - 1));
     }
 
     let readVersion = 0;
     async function read() {
-      if (busy) return;
-      const version = ++readVersion;
+      if(!active()||busy)return;
+      const g=generation,version=++readVersion;
       try {
         const { data, error } = await supabase.rpc('akatsuki_broadcast_feed');
         if (error) throw error;
-        if (busy || version !== readVersion) return;
-        rows = data || [];
-      } catch (e) { if (opts.log !== false) console.warn('[ak broadcast] read failed', e.message || e); return; }
+        if(!current(g)||busy||version!==readVersion)return;
+        rows=Array.isArray(data)?data:[];
+        if(opts.owner)rows=rows.filter(r=>r.user_id===opts.owner);
+      } catch(e){if(current(g)&&opts.log!==false)console.warn('[ak broadcast] read failed',e.message||e);return;}
       if (!busy) render();
       arm();
     }
@@ -215,8 +222,11 @@
     let stops = [];
     return {
       start(ms = POLL_MS) {
-        if (stops.length) return () => this.stop();
-        read(); timer = setInterval(read, ms);
+        if(running)return()=>this.stop();
+        running=true;++generation;
+        chan='BroadcastChannel' in window?new BroadcastChannel('akatsuki-broadcast'):null;
+        if(chan)chan.onmessage=()=>read();
+        read();timer=setInterval(read,ms);
         const onVis = () => { if (document.visibilityState === 'visible') read(); };
         document.addEventListener('visibilitychange', onVis);
         window.addEventListener('online', read);
@@ -225,7 +235,12 @@
                  () => window.removeEventListener('online', read), () => window.removeEventListener('focus', read), unmount];
         return () => this.stop();
       },
-      stop() { stops.forEach(f => f()); stops = []; },
+      stop() {
+        running=false;++generation;++readVersion;busy=false;rows=[];
+        seen.clear();receipts.clear();receiptPending.clear();
+        if(chan){chan.close();chan=null;}
+        stops.forEach(f=>f());stops=[];unmount();
+      },
       refresh: read,
       due: () => due().slice()
     };

@@ -1160,21 +1160,76 @@ class Component extends DCLogic {
   // ---- Supabase data layer: seed renders first, live rows replace it when signed in ----
   sb = null;
   cfg() { const c = window.AKATSUKI_CONFIG || {}; return c.SUPABASE_URL && c.SUPABASE_ANON_KEY ? c : null; }
-  async initLive() {
-    const c = this.cfg(); if (!c || !window.supabase) return;
-    try {
-      this.sb = window.supabase.createClient(c.SUPABASE_URL, c.SUPABASE_ANON_KEY);
-      if (window.AkatsukiBroadcast) window.AkatsukiBroadcast(this.sb, 'akatsuki').start();   // R054: due broadcasts cover the hub too
-      const { data: { session } } = await this.sb.auth.getSession();
-      const q = new URLSearchParams((location.hash || '').slice(1) || location.search);
-      const oauthErr = q.get('error_description');
-      if (oauthErr) history.replaceState(null, '', location.pathname);
-      this.setState({ session: session || null, authChecked: true, authMsg: oauthErr ? 'Sign-in failed: ' + oauthErr.replace(/\+/g, ' ') : '' });
+  _accountOwner = null;
+  _accountEpoch = 0;
+  _accountStopped = false;
+  _authEvent = 0;
+  _hubRequest = 0;
+  _healthRequest = 0;
+  _visitsRequest = 0;
+  _locRequest = 0;
+  accountTicket() {
+    const owner=this.state.session?.user?.id||null;
+    return owner && owner===this._accountOwner && !this._accountStopped ? {owner,epoch:this._accountEpoch} : null;
+  }
+  accountCurrent(ticket) {
+    return !!ticket && !this._accountStopped && ticket.epoch===this._accountEpoch &&
+      ticket.owner===this._accountOwner && ticket.owner===this.state.session?.user?.id;
+  }
+  acceptSession(session) {
+    if(this._accountStopped) return;
+    const owner=session?.user?.id||null;
+    const changed=owner!==this._accountOwner;
+    if(changed) {
+      this._accountOwner=owner; ++this._accountEpoch;
+      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest;
+      clearTimeout(this._accountQueued); clearTimeout(this._ft);
+      if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
+      this.locStop(false);
+      this._myNow=null;
+      const daily=this._dailySeed || {};
+      this.setState({...JSON.parse(JSON.stringify(daily)),session:session||null,
+        live:null,apps:null,liveBusy:false,liveOwner:null,liveError:'',
+        health:null,healthErr:'',visits:null,visitsErr:'',whereNow:[],places:[],placeClasses:[],
+        loc:'off',locErr:'',reg:{...this.REG0},compose:false,settingsOpen:false,
+        nameOpen:false,nameBusy:false,nameErr:false,nameFar:null,nameLabel:'',nameClass:'home',nameMsg:'',
+        flare:false,authMsg:'',authEmail:'',oauthBusy:false,authChecked:true});
       this.resetToday(session);
       this.resetContracts(session);
-      this.sb.auth.onAuthStateChange((_e, s) => { this.setState({ session: s || null }); this.resetToday(s); this.resetContracts(s); if (s) { this.loadLive(); } else { this.locStop(false); this.setState({ live: null }); } });
-      if (session) await this.loadLive();
-    } catch (e) { this.setState({ authChecked: true, authMsg: 'Could not reach Supabase: ' + e.message }); }
+      if(owner) {
+        const ticket=this.accountTicket();
+        this._accountQueued=setTimeout(()=>{
+          if(!this.accountCurrent(ticket))return;
+          if(window.AkatsukiBroadcast) {
+            this.broadcastH=window.AkatsukiBroadcast(this.sb,'akatsuki',{owner, isCurrent:()=>this.accountCurrent(ticket)});
+            this.broadcastH.start();
+          }
+          this.loadLive();
+        },0);
+      }
+    } else {
+      this.setState({session:session||null,authChecked:true,oauthBusy:false});
+    }
+  }
+  async initLive() {
+    const c=this.cfg(); if(!c||!window.supabase)return;
+    try {
+      this.sb=window.supabase.createClient(c.SUPABASE_URL,c.SUPABASE_ANON_KEY);
+      const before=this._authEvent;
+      const subscription=this.sb.auth.onAuthStateChange((_e,s)=>{
+        ++this._authEvent;
+        this.acceptSession(s);
+      });
+      this._authSubscription=subscription?.data?.subscription;
+      const {data:{session},error}=await this.sb.auth.getSession();
+      if(this._accountStopped)return;
+      if(error)throw error;
+      const q=new URLSearchParams((location.hash||'').slice(1)||location.search);
+      const oauthErr=q.get('error_description');
+      if(oauthErr)history.replaceState(null,'',location.pathname);
+      if(before===this._authEvent)this.acceptSession(session);
+      if(oauthErr && !this.state.session)this.setState({authMsg:'Sign-in failed: '+oauthErr.replace(/\\+/g,' ')});
+    } catch(e) { if(!this._accountStopped)this.setState({authChecked:true,authMsg:'Could not reach Supabase: '+e.message}); }
   }
   async googleSignIn() {
     if (!this.sb) return;
@@ -1183,28 +1238,38 @@ class Component extends DCLogic {
     if (error) this.setState({ oauthBusy: false, authMsg: /provider is not enabled|Unsupported provider/i.test(error.message) ? 'Google sign-in is not switched on in Supabase yet (Authentication → Providers → Google).' : error.message });
   }
   async loadHealth() {
-    if (!this.sb) return;
-    const { data, error } = await this.sb.from('akatsuki_violations').select('seq,at,actor,table_name,path,addr,before_val,after_val,code')
-      .not('code', 'is', null).is('resolved_at', null).order('seq', { ascending: false }).limit(300);
-    this.setState({ health: error ? null : data, healthErr: error ? error.message : '' });
+    const ticket=this.accountTicket(); if(!this.sb||!ticket)return;
+    const request=++this._healthRequest;
+    try {
+      const {data,error}=await this.sb.from('akatsuki_violations').select('user_id,seq,at,actor,table_name,path,addr,before_val,after_val,code')
+        .eq('user_id',ticket.owner).not('code','is',null).is('resolved_at',null).order('seq',{ascending:false}).limit(300);
+      if(!this.accountCurrent(ticket)||request!==this._healthRequest)return;
+      if(error||!Array.isArray(data)||data.some(r=>r.user_id!==ticket.owner))throw Error('Health findings unavailable.');
+      this.setState({health:data,healthErr:''});
+    } catch(e){if(this.accountCurrent(ticket)&&request===this._healthRequest)this.setState({health:null,healthErr:'Health findings unavailable. Refresh to try again.'});}
   }
-  async resolveFinding(seq) {
-    const { error } = await this.sb.rpc('akatsuki_violation_resolve', { p_seq: seq, p_note: 'board' });
-    if (error) { this.setState({ authMsg: 'Resolve failed: ' + error.message }); return; }
+  async resolveFinding(seq,ticket=this.accountTicket()) {
+    if(!this.accountCurrent(ticket)||!this.sb)return;
+    const {error}=await this.sb.rpc('akatsuki_violation_resolve',{p_seq:seq,p_note:'board'});
+    if(!this.accountCurrent(ticket))return;
+    if(error){this.setState({authMsg:'Resolve failed: '+error.message});return;}
     this.loadHealth();
   }
   async loadLive() {
-    if (!this.sb) return;
-    this.ensureReminderPanel(); // preserve the existing floating launcher and notification entry.
-    this.setState({ liveBusy: true });
+    const ticket=this.accountTicket();if(!this.sb||!ticket)return;
+    const request=++this._hubRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._hubRequest;
+    this.ensureReminderPanel();
+    this.setState({liveBusy:true,liveError:''});
     try {
-      const [apps, routes, sources, creds] = await Promise.all([
-        this.sb.from('akatsuki_apps').select('*').order('created_at'),
-        this.sb.from('akatsuki_routes').select('*'),
-        this.sb.from('akatsuki_sources').select('*'),
-        this.sb.from('akatsuki_credentials').select('*')
+      const [apps,routes,sources,creds]=await Promise.all([
+        this.sb.from('akatsuki_apps').select('*').eq('user_id',ticket.owner).order('created_at'),
+        this.sb.from('akatsuki_routes').select('*').eq('user_id',ticket.owner),
+        this.sb.from('akatsuki_sources').select('*').eq('user_id',ticket.owner),
+        this.sb.from('akatsuki_credentials').select('*').eq('user_id',ticket.owner)
       ]);
-      const err = [apps, routes, sources, creds].find(r => r.error); if (err) throw new Error(err.error.message);
+      if(!current())return;
+      if([apps,routes,sources,creds].some(r=>r.error||!Array.isArray(r.data)||r.data.some(row=>row.user_id!==ticket.owner)))throw Error('Hub data unavailable.');
       const pm = (o) => o && typeof o === 'object' ? Object.entries(o).map(([k, v]) => `${k}→${v}`).join(' · ') : '';
       const live = {
         apps: apps.data.map(a => ({ id: a.id, name: a.name, role: a.role, pattern: a.pattern, address: a.address_shape || '', clock: a.clock_field || '', clockTrust: a.clock_trust,
@@ -1217,11 +1282,10 @@ class Component extends DCLogic {
         creds: creds.data.map(c => ({ name: c.name, scope: c.scope || '', where: c.location === 'client_bundle' ? 'client bundle — visible to anyone' : c.location === 'vault' ? 'vault · resolved in the edge function' : 'edge function env',
           consumers: c.consumers || [], rotated: c.rotated_at ? String(c.rotated_at).slice(0, 10) : 'never', risk: c.location === 'client_bundle' ? 'Ships in every bundle. Safe only while RLS is real on every table it can reach.' : '' }))
       };
-      this.setState({ live, apps: live.apps, liveBusy: false, authMsg: '' });
-      this.loadHealth();
-      this.loadVisits();
-      if (localStorage.getItem('akatsuki_loc_on') !== '0') this.locStart();
-    } catch (e) { this.setState({ liveBusy: false, authMsg: 'Load failed: ' + e.message }); }
+      this.setState({live,apps:live.apps,liveOwner:ticket.owner,liveBusy:false,liveError:'',authMsg:''});
+      this.loadHealth();this.loadVisits();
+      if(localStorage.getItem('akatsuki_loc_on')!=='0')this.locStart();
+    }catch(e){if(current())this.setState({live:null,apps:null,liveOwner:null,liveBusy:false,liveError:'Hub data unavailable. Refresh to try again.'});}
   }
   _todayRequest = 0;
   _todayOwner = null;
@@ -1256,8 +1320,8 @@ class Component extends DCLogic {
     }
   }
   ensureReminderPanel() {
-    if(!this.state.session || !this.sb || !window.AkatsukiBroadcastPanel) return null;
-    if(!this.bcPanel) this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',onClosed:()=>this.loadToday()}).mount();
+    const ticket=this.accountTicket();if(!ticket||!this.sb||!window.AkatsukiBroadcastPanel)return null;
+    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{if(this.accountCurrent(ticket))this.loadToday();}}).mount();
     return this.bcPanel;
   }
   showReminderPanel(newTask=false) {
@@ -1349,47 +1413,63 @@ class Component extends DCLogic {
   // ---- Location (R033): the hub records visits itself while open; on by default, off is remembered per install ----
   locH = null;
   async locStart() {
-    if (!this.sb || this.locH) return;
-    const { data: { session } } = await this.sb.auth.getSession();
-    if (!session || this.locH) return;
-    if (!window.AkatsukiLocation || !('geolocation' in navigator)) { this.setState({ loc: 'unsupported' }); return; }
-    localStorage.setItem('akatsuki_loc_on', '1');
-    this.locH = window.AkatsukiLocation.start(this.sb, 'akatsuki', {
-      onVisitOpen: () => this.loadVisits(), onVisitClose: () => this.loadVisits(),
-      onError: (fn, e) => {
-        if (fn === 'watchPosition' && e && e.code === 1) { this.locStop(true); this.setState({ loc: 'denied' }); }
-        else this.setState({ locErr: fn + ' ' + ((e && (e.code || e.message)) || '') });
-      }
-    });
-    this.setState({ loc: 'on', locErr: '' });
-    clearInterval(this._lv); this._lv = setInterval(() => this.loadVisits(), 60000);
-    clearInterval(this._lt); this._lt = setInterval(() => this.forceUpdate(), 10000);
+    const ticket=this.accountTicket();if(!this.sb||!ticket||this.locH)return;
+    const request=++this._locRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._locRequest;
+    try {
+      const {data:{session}}=await this.sb.auth.getSession();
+      if(!current()||session?.user?.id!==ticket.owner||this.locH)return;
+      if(!window.AkatsukiLocation||!('geolocation' in navigator)){this.setState({loc:'unsupported'});return;}
+      localStorage.setItem('akatsuki_loc_on','1');
+      this.locH=window.AkatsukiLocation.start(this.sb,'akatsuki',{
+        isCurrent:current,
+        onVisitOpen:()=>{if(current())this.loadVisits();},
+        onVisitClose:()=>{if(current())this.loadVisits();},
+        onError:(fn,e)=>{
+          if(!current())return;
+          if(fn==='watchPosition'&&e?.code===1){this.locStop(true);this.setState({loc:'denied'});}
+          else this.setState({locErr:fn+' '+(e?.code||e?.message||'')});
+        }
+      });
+      this.setState({loc:'on',locErr:''});
+      clearInterval(this._lv);this._lv=setInterval(()=>{if(current())this.loadVisits();},60000);
+      clearInterval(this._lt);this._lt=setInterval(()=>{if(current())this.forceUpdate();},10000);
+    }catch(e){if(current())this.setState({loc:'off',locErr:'Location startup unavailable.'});}
   }
   locStop(user) {
-    if (this.locH) this.locH.stop();
-    this.locH = null; clearInterval(this._lv); clearInterval(this._lt);
-    if (user) localStorage.setItem('akatsuki_loc_on', '0');
-    this.setState({ loc: 'off' });
+    // Only an explicit current-account toggle may flush the old coverage interval.
+    if(this.locH)this.locH.stop({flush:!!user});
+    ++this._locRequest;
+    this.locH=null;clearInterval(this._lv);clearInterval(this._lt);
+    if(user)localStorage.setItem('akatsuki_loc_on','0');
+    this.setState({loc:'off'});
   }
   async loadVisits() {
-    if (!this.sb || !this.state.session) return;
-    const [v, n, p, c] = await Promise.all([
-      this.sb.from('akatsuki_visits_recent').select('*').order('since', { ascending: false }).limit(8),
-      this.sb.from('akatsuki_where_now').select('*'),
-      this.sb.from('akatsuki_places').select('id,label,class').is('retired_at', null).order('ord').order('label'),
-      this.sb.from('akatsuki_vocab').select('schema').eq('ns', 'enum').eq('id', 'place_class').maybeSingle()
-    ]);
-    this.setState({ visits: v.error ? null : v.data, visitsErr: v.error ? v.error.message : '', whereNow: n.error ? [] : n.data,
-      places: p.error ? [] : p.data, placeClasses: (c.data && c.data.schema && c.data.schema.values) || ['out'] });
+    const ticket=this.accountTicket();if(!this.sb||!ticket)return;
+    const request=++this._visitsRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._visitsRequest;
+    try {
+      const [v,n,p,c]=await Promise.all([
+        this.sb.from('akatsuki_visits_recent').select('*').order('since',{ascending:false}).limit(8),
+        this.sb.from('akatsuki_where_now').select('*'),
+        this.sb.from('akatsuki_places').select('user_id,id,label,class').eq('user_id',ticket.owner).is('retired_at',null).order('ord').order('label'),
+        this.sb.from('akatsuki_vocab').select('schema').eq('user_id',ticket.owner).eq('ns','enum').eq('id','place_class').maybeSingle()
+      ]);
+      if(!current())return;
+      this.setState({visits:v.error?null:v.data,visitsErr:v.error?'Visits unavailable.':'',whereNow:n.error?[]:n.data,
+        places:p.error||!Array.isArray(p.data)||p.data.some(row=>row.user_id!==ticket.owner)?[]:p.data,
+        placeClasses:c.data?.schema?.values||['out']});
+    }catch(e){if(current())this.setState({visits:null,visitsErr:'Visits unavailable.',whereNow:[],places:[]});}
   }
   // R035: name the spot of the current visit. Sends the visit key only — the hub owns the coordinates.
-  async placeHere(placeId, move) {
-    const w = this._myNow, S = this.state; if (!w || S.nameBusy) return;
+  async placeHere(placeId,move,ticket=this.accountTicket()) {
+    const w=this._myNow,S=this.state;if(!this.accountCurrent(ticket)||!w||S.nameBusy)return;
     const label = placeId ? null : (S.nameLabel || '').trim();
     if (!placeId && !label) { this.setState({ nameMsg: 'Type a name, or pick a place above.', nameErr: true, nameFar: null }); return; }
     this.setState({ nameBusy: true, nameMsg: '', nameFar: null });
     const { data, error } = await this.sb.rpc('akatsuki_place_here', { p_device: w.device, p_since: w.since, p_place_id: placeId || null,
       p_label: label, p_class: placeId ? null : (S.nameClass || 'home'), p_move: !!move, p_app: 'akatsuki' });
+    if(!this.accountCurrent(ticket))return;
     if (error) {
       const far = error.code === 'AK116';
       this.setState({ nameBusy: false, nameErr: true, nameFar: far ? { placeId } : null,
@@ -1406,17 +1486,18 @@ class Component extends DCLogic {
     const { error } = await this.sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href.split('#')[0] } });
     this.setState({ authMsg: error ? error.message : 'Link sent to ' + email + '. Open it in this browser.' });
   }
-  async saveCard(card) {
-    if (!this.sb || !this.state.session) return false;
+  async saveCard(card,ticket=this.accountTicket()) {
+    if(!this.sb||!this.accountCurrent(ticket))return false;
     const split = (s) => String(s || '').split(/[,·]/).map(x => x.trim()).filter(Boolean);
     const map = Object.fromEntries(split(card.payloadMap).map(p => p.split('→').map(x => x.trim())).filter(p => p.length === 2));
-    const row = { id: card.id, name: card.name, role: card.role || 'app', pattern: card.pattern, address_shape: card.address || null, clock_field: card.clock || null, clock_trust: card.clockTrust || 'unknown',
+    const row = { user_id:ticket.owner,id: card.id, name: card.name, role: card.role || 'app', pattern: card.pattern, address_shape: card.address || null, clock_field: card.clock || null, clock_trust: card.clockTrust || 'unknown',
       emits: split(card.emits), accepts: split(card.accepts), deletes: card.deletes || null, private_fields: split(card.priv), session: card.session || 'unknown', reach: card.reach || null,
       payload_map: map, owned_paths: split(card.ownedPaths), flags: card.flags || [],
       writes: card.role === 'api' ? null : (card.writes || null), health: card.health || null, backup: card.backup || null };
-    const { error } = await this.sb.from('akatsuki_apps').upsert(row, { onConflict: 'user_id,id' });
-    if (error) { this.setState({ authMsg: 'Save failed: ' + error.message }); return false; }
-    await this.loadLive(); return true;
+    const {error}=await this.sb.from('akatsuki_apps').upsert(row,{onConflict:'user_id,id'});
+    if(!this.accountCurrent(ticket))return false;
+    if(error){this.setState({authMsg:'Save failed: '+error.message});return false;}
+    await this.loadLive();return this.accountCurrent(ticket);
   }
   REG0 = { id: '', name: '', role: 'app', pattern: 'stream', session: 'jwt', address: '', clock: '', clockTrust: 'trigger', deletes: 'soft', emits: '', accepts: '', priv: '', owners: 'yes', reach: '', writes: 'record', health: '', backup: '', payloadMap: '', ownedPaths: '', endpoint: '', credential: '', fetchPolicy: '', quota: '' };
 
@@ -1448,6 +1529,9 @@ class Component extends DCLogic {
   };
 
   componentDidMount() {
+    this._accountStopped=false;
+    const {form,rules,challengers,allies,revoked,posts}=this.state;
+    this._dailySeed=JSON.parse(JSON.stringify({form,rules,challengers,allies,revoked,posts,board:'weekday',viewAs:this.props.viewAs||'attacker'}));
     this.setState({ viewAs: this.props.viewAs || 'attacker', vw: window.innerWidth });
     this.onResize = () => this.setState({ vw: window.innerWidth });
     this.onKey = (e) => { if (e.key === 'Escape') this.setState({ settingsOpen: false }); };
@@ -1464,7 +1548,12 @@ class Component extends DCLogic {
     window.addEventListener('offline',this.onRegistryConnectivity);
     this.initLive();
   }
-  componentWillUnmount() { window.removeEventListener('resize', this.onResize); document.removeEventListener('keydown', this.onKey); if (this.locH) this.locH.stop(); clearInterval(this._lv); clearInterval(this._lt);
+  componentWillUnmount() { window.removeEventListener('resize', this.onResize); document.removeEventListener('keydown', this.onKey);
+    this._accountStopped=true;++this._accountEpoch;clearTimeout(this._accountQueued);clearTimeout(this._ft);
+    this._authSubscription?.unsubscribe();
+    if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
+    if(this.locH){this.locH.stop({flush:false});this.locH=null;}
+    ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
     this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
@@ -1708,7 +1797,10 @@ class Component extends DCLogic {
     const registryServices=registryReady?registryView.serviceRows(S.contractServices,registryQuery):[];
     const registryVersionsReady=registryReady && S.contractVersionsStatus==='ready' && !!S.contractServiceKey;
     const registryVersions=registryVersionsReady?registryView.versionRows(S.contractVersions,registryQuery):[];
-    const apps = S.apps || this.HUB_APPS;
+    const account=this.accountTicket(), demo=!this.cfg();
+    const liveData=account&&S.liveOwner===account.owner?S.live:null;
+    const hubReady=demo||!!liveData;
+    const apps=demo?(S.apps||this.HUB_APPS):liveData?(S.apps||liveData.apps):[];
     const reg = S.reg || this.REG0;
     const MONO = 'ui-monospace, Menlo, monospace';
     const patOf = (p) => { const [label, col] = this.PAT[p] || ['Unknown', '#8888aa']; return { patLabel: label, patColor: col, patBg: `color-mix(in oklch, ${col} 14%, transparent)`, patBorder: `color-mix(in oklch, ${col} 40%, transparent)` }; };
@@ -1736,9 +1828,8 @@ class Component extends DCLogic {
         flags: (a.flags || []).map(text => ({ text })), hasFlags: (a.flags || []).length > 0 };
     });
     const STATE = { live: ['Live', '#22c55e', 'none'], half: ['Half-wired', '#f59e0b', 'none'], defect: ['Live · defect', this.LIVE, 'aka-dot 1.4s ease-out infinite'], proposed: ['Proposed', '#8888aa', 'none'] };
-    const nameOf = (id) => (apps.find(a => a.id === id) || ((S.live && S.live.sources) || this.HUB_SOURCES).find(s => s.id === id) || this.SQUADS.find(s => s.name.toLowerCase() === id) || { name: id }).name;
-    const liveData = S.live || null;
-    const linkRows = liveData ? liveData.links : this.HUB_LINKS;
+    const nameOf=(id)=>(apps.find(a=>a.id===id)||(liveData?liveData.sources:demo?this.HUB_SOURCES:[]).find(s=>s.id===id)||this.SQUADS.find(s=>s.name.toLowerCase()===id)||{name:id}).name;
+    const linkRows=liveData?liveData.links:demo?this.HUB_LINKS:[];
     const hubLinks = linkRows.map(l => {
       const [stateLabel, stateColor, stateAnim] = STATE[l.state] || STATE.proposed;
       const [accessColor, accessHint] = this.ACCESS[l.access || 'stream'] || this.ACCESS.stream;
@@ -1754,8 +1845,8 @@ class Component extends DCLogic {
       { name: 'Palette', count: '7 colours', font: 'inherit', items: ['#c0392b', '#e67e22', '#2980b9', '#27ae60', '#8e44ad', '#16a085', '#7f8c8d'].map(v => chip(v, { swatch: v, color: 'var(--text-secondary)' })), flag: null }
     ];
     // API sources — one fetch and one credential, many consumers
-    const srcRows = liveData ? liveData.sources : this.HUB_SOURCES;
-    const credRows = liveData ? liveData.creds : this.HUB_CREDS;
+    const srcRows=liveData?liveData.sources:demo?this.HUB_SOURCES:[];
+    const credRows=liveData?liveData.creds:demo?this.HUB_CREDS:[];
     const hubSources = srcRows.map(s => {
       const j = this.judge({ ...s, role: 'api', pattern: 'stream', address: 'source-defined', payloadMap: s.emits, reach: 'server-side adapter · no client path', clockTrust: 'none', owners: true, ownedPaths: 'read-only' });
       return { id: s.id, name: s.name, kind: s.kind, endpoint: s.endpoint, emits: s.emits, fetchPolicy: s.fetchPolicy, quota: s.quota, cached: s.cached,
@@ -1771,15 +1862,16 @@ class Component extends DCLogic {
 
     const regJ = this.judge({ ...reg, owners: reg.owners === 'yes', secret: 'vault', clockTrust: reg.role === 'api' ? 'none' : reg.clockTrust, clock: reg.role === 'api' ? (reg.clock || 'none · fetch on policy') : reg.clock, reach: reg.role === 'api' ? (reg.reach || 'server-side adapter · no client path') : reg.reach });
     const regVerdictText = !reg.id || !reg.name ? 'Give the app an id and a name.' : reg.role !== 'api' && reg.writes === 'document' && (!reg.backup || /^none/i.test(reg.backup)) ? 'Not ready: whole document with no backup.' : regJ.verdict === 'not ready' ? 'Not ready: ' + regJ.checks.filter(c => c.color === '#ef4444').map(c => c.k.toLowerCase()).join(', ') + ' missing.' : regJ.verdict === 'linkable' ? 'Passes all eight. Linkable to anything.' : 'Linkable, with cost: ' + regJ.checks.find(c => c.color === '#f59e0b').hint + '.';
-    const setReg = Object.fromEntries(Object.keys(this.REG0).map(k => [k, (e) => this.setState(s => ({ reg: { ...(s.reg || this.REG0), [k]: e.target.value } }))]));
+    const setReg=Object.fromEntries(Object.keys(this.REG0).map(k=>[k,e=>{if(demo||this.accountCurrent(account))this.setState(s=>({reg:{...(s.reg||this.REG0),[k]:e.target.value}}));}]));
     const regBlocked = reg.role !== 'api' && reg.writes === 'document' && (!reg.backup || /^none/i.test(reg.backup));
-    const submitReg = () => {
-      if (!reg.id || !reg.name || regBlocked) return;
+    const submitReg = async () => {
+      if ((!demo&&(!hubReady||!this.accountCurrent(account)))||!reg.id||!reg.name||regBlocked)return;
       const rid = reg.id.trim().toLowerCase();
       if (apps.some(a => a.id === rid) && !window.confirm(`A card for "${rid}" is already filed. Replace it with this one?`)) return;
       const card = { ...reg, id: reg.id.trim().toLowerCase(), owners: reg.owners === 'yes', flags: regJ.verdict === 'not ready' ? ['card incomplete — ' + regJ.checks.filter(c => c.color === '#ef4444').map(c => c.k.toLowerCase()).join(', ') + ' not declared'] : [] };
-      this.setState(s => ({ apps: [...(s.apps || this.HUB_APPS).filter(a => a.id !== card.id), card], reg: this.REG0, compose: false }));
-      this.saveCard(card);
+      if(demo)this.setState(s=>({apps:[...(s.apps||this.HUB_APPS).filter(a=>a.id!==card.id),card]}));
+      else {if(!this.accountCurrent(account)||!await this.saveCard(card,account)||!this.accountCurrent(account))return;}
+      this.setState({reg:{...this.REG0},compose:false});
       this.addPost({ squad: 'Executive', kind: 'Registration', text: `${card.name} filed a card. Judged ${regJ.verdict}.`, sub: regJ.verdict === 'linkable' ? 'Passes all eight questions.' : regJ.checks.filter(c => c.color !== '#22c55e').map(c => c.k + ': ' + c.hint).join(' · ') }, regJ.verdict !== 'linkable');
     };
     const verdicts = hubApps.map(h => h.verdict);
@@ -1787,7 +1879,7 @@ class Component extends DCLogic {
     const CODE = { AK401: ['shrink', 'high'], AK402: ['stuck pending', 'medium'], AK403: ['backup stale', 'high'], AK404: ['app reported', 'high'], AK405: ['unchecked', 'low'], AK409: ['reviewed', 'medium'] };
     const ago = (t) => { const d = Math.floor((Date.now() - new Date(t)) / 864e5); return d <= 0 ? 'today' : d === 1 ? '1 day' : d + ' days'; };
     const seen = new Set();
-    const hubHealth = (S.health || []).filter(v => { const k = v.code + '|' + v.actor + '|' + v.path; if (seen.has(k)) return false; seen.add(k); return true; }).map(v => {
+    const hubHealth = (account?(S.health||[]):[]).filter(v => { const k = v.code + '|' + v.actor + '|' + v.path; if (seen.has(k)) return false; seen.add(k); return true; }).map(v => {
       const a = v.after_val || {}, b = v.before_val || {};
       const [codeName, defSev] = CODE[v.code] || [v.code, 'medium'];
       const sev = (v.code === 'AK409' ? (v.addr && v.addr.severity) : defSev) || 'medium';
@@ -1799,7 +1891,7 @@ class Component extends DCLogic {
         : v.code === 'AK405' ? 'The hub can’t see its storage: no akatsuki_* view, no health.report.' : JSON.stringify(a);
       const [rank, sevColor] = SEV[sev] || SEV.medium;
       return { rank, seq: v.seq, sev, sevColor, app: nameOf(v.actor), code: v.code, codeName, text, where: v.code === 'AK409' ? (a.where || v.path) : v.table_name,
-        age: ago(v.at), border: rank <= 1 ? 'rgba(239,68,68,.4)' : 'var(--border-color)', resolve: () => this.resolveFinding(v.seq) };
+        age: ago(v.at), border: rank <= 1 ? 'rgba(239,68,68,.4)' : 'var(--border-color)', resolve: () => this.resolveFinding(v.seq,account) };
     }).sort((x, y) => x.rank - y.rank || y.seq - x.seq);
 
     const LS = S.loc || 'off';
@@ -1840,18 +1932,18 @@ class Component extends DCLogic {
       nameOpen: !!S.nameOpen, nameBusy: !!S.nameBusy,
       nameTitle: !myNow ? '' : myNow.place_id ? `Rename this spot (now ${placeOf(myNow)})` : 'Name this spot',
       nameSub: !myNow ? '' : `here since ${hm(myNow.since)} · ${String(myNow.device).startsWith('ot:') ? 'phone (OwnTracks)' : this.locH && myNow.device === this.locH.device ? 'this device' : 'another device'}`,
-      namePlaces: (S.places || []).map(p => ({ label: p.label, cls: p.class, pick: () => this.placeHere(p.id),
+      namePlaces: (S.places || []).map(p => ({ label: p.label, cls: p.class, pick: () => this.placeHere(p.id,false,account),
         border: myNow && p.id === myNow.place_id ? '#f97316' : 'var(--border-color)' })),
       nameClasses: (S.placeClasses || ['home', 'office', 'transit', 'cafe', 'out']).map(v => ({ v })),
       nameLabel: S.nameLabel || '', nameClass: S.nameClass || 'home',
       setNameLabel: (e) => this.setState({ nameLabel: e.target.value }),
       setNameClass: (e) => this.setState({ nameClass: e.target.value }),
-      nameKey: (e) => { if (e.key === 'Enter') this.placeHere(null); },
-      nameSave: () => this.placeHere(null),
+      nameKey: (e) => { if (e.key === 'Enter') this.placeHere(null,false,account); },
+      nameSave: () => this.placeHere(null,false,account),
       nameCancel: () => this.setState({ nameOpen: false, nameMsg: '', nameFar: null }),
       nameReopen: () => this.setState({ nameOpen: true, nameMsg: '' }),
       nameHasMsg: !!S.nameMsg, nameMsg: S.nameMsg || '', nameMsgColor: S.nameErr ? '#ef4444' : '#22c55e',
-      nameCanMove: !!S.nameFar, nameMove: () => S.nameFar && this.placeHere(S.nameFar.placeId, true)
+      nameCanMove: !!S.nameFar, nameMove: () => S.nameFar && this.placeHere(S.nameFar.placeId,true,account)
     };
 
     return {
@@ -1891,18 +1983,18 @@ class Component extends DCLogic {
         S.contractVersionsStatus==='loading'?'Loading published and deprecated versions…':
         registryVersionsReady?(S.contractVersions.length?registryVersions.length+' matching version(s).':'No published or deprecated versions for this service.'):
         S.contractVersionsMessage||'Versions unavailable. Refresh the registry.',
-      composeClaim: S.compose && isDaily, composeHub: S.compose && isHub,
+      composeClaim: S.compose && isDaily, composeHub: S.compose && isHub && hubReady,
       hubApps, hubLinks, hubVocab, hubSources, hubCreds, regIsApi: reg.role === 'api', regBlocked,
       reg, setReg, submitReg, regVerdictText, regVerdictColor: !reg.id || !reg.name ? 'var(--text-muted)' : regJ.color,
-      hubRegistered: apps.length, hubLinkable: verdicts.filter(v => v === 'linkable').length, hubCost: verdicts.filter(v => v === 'linkable · with cost').length, hubNotReady: verdicts.filter(v => v === 'not ready').length,
-      hubLive: linkRows.filter(l => l.state === 'live' || l.state === 'defect').length, hubSourceCount: srcRows.length,
-      hubHealth, healthCount: hubHealth.length, healthEmpty: hubHealth.length === 0,
+      hubRegistered:hubReady?apps.length:'—',hubLinkable:hubReady?verdicts.filter(v=>v==='linkable').length:'—',hubCost:hubReady?verdicts.filter(v=>v==='linkable · with cost').length:'—',hubNotReady:hubReady?verdicts.filter(v=>v==='not ready').length:'—',
+      hubLive:hubReady?linkRows.filter(l=>l.state==='live'||l.state==='defect').length:'—',hubSourceCount:hubReady?srcRows.length:'—',
+      hubHealth,healthCount:account&&Array.isArray(S.health)?hubHealth.length:'—',healthEmpty:hubHealth.length===0,
       healthEmptyText: !S.session ? 'Sign in to read health findings.' : S.healthErr ? 'Could not read findings: ' + S.healthErr + ' (run R026).' : S.health ? 'Nothing open.' : 'Loading…',
       healthNote: 'Nightly checks (AK401–405) and code reviews (AK409). Open items only; the fix goes in the app’s next prompt.',
-      liveLabel: !this.cfg() ? 'Seed' : S.session ? (S.liveBusy ? 'Live · loading' : 'Live') : 'Configured · signed out',
-      liveColor: !this.cfg() ? '#8888aa' : S.session ? '#22c55e' : '#f59e0b',
-      liveBorder: !this.cfg() ? 'var(--border-color)' : S.session ? 'rgba(34,197,94,.35)' : 'rgba(245,158,11,.4)',
-      liveNote: S.authMsg || (!this.cfg() ? 'Showing the seeded ecosystem. Fill js/config.js with your Supabase URL and anon key to go live.' : S.session ? `Reading akatsuki_* as ${S.session.user.email}. Cards you file are written to akatsuki_apps.` : 'Sign in with the same account your other apps use — RLS shows nothing otherwise.'),
+      liveLabel:demo?'Seed':!account?'Configured · signed out':S.liveBusy?'Loading Hub':hubReady?'Live':'Hub unavailable',
+      liveColor:demo?'#8888aa':hubReady?'#22c55e':'#f59e0b',
+      liveBorder:demo?'var(--border-color)':hubReady?'rgba(34,197,94,.35)':'rgba(245,158,11,.4)',
+      liveNote:S.authMsg||S.liveError||(demo?'Showing the seeded ecosystem. Fill js/config.js with your Supabase URL and anon key to go live.':!account?'Sign in with the same account your other apps use.':hubReady?`Reading akatsuki_* as ${S.session.user.email}. Cards you file are written to akatsuki_apps.`:'Loading account-owned Hub data. Refresh if unavailable.'),
       showSignIn: !!this.cfg() && !S.session, showSignOut: !!this.cfg() && !!S.session,
       showLogin: !!this.cfg() && !S.session, showApp: !this.cfg() || !!S.session, authChecked: !!S.authChecked,
       googleSignIn: () => this.googleSignIn(), googleLabel: S.oauthBusy ? 'Opening Google…' : 'Continue with Google',
