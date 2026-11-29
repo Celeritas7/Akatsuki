@@ -146,6 +146,120 @@
   const allowedRequestAction=(action,row)=>!!row&&(
     (action==='review'&&row.status==='requested'&&row.revision===0)||
     (['approve','reject'].includes(action)&&row.status==='reviewed'&&row.revision===1));
+  const authMode=/^[a-z0-9][a-z0-9_-]{0,63}$/;
+  function compareVersions(a,b) {
+    if(typeof a!=='string'||typeof b!=='string'||!versionNumber.test(a)||!versionNumber.test(b))throw Error('Use canonical numeric versions.');
+    const left=a.split('.').map(Number),right=b.split('.').map(Number);
+    for(let i=0;i<3;i++){if(left[i]!==right[i])return left[i]<right[i]?-1:1;}
+    return 0;
+  }
+  const operationList=value=>typeof value==='string'?value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean):null;
+  function validOperations(values,min=0,max=16) {
+    return Array.isArray(values)&&values.length>=min&&values.length<=max&&
+      values.every(x=>typeof x==='string'&&x.length<=100&&scopeLabel.test(x))&&new Set(values).size===values.length;
+  }
+  function dependencyChange(editor) {
+    const action=editor?.action,revision=action==='create'?null:editor?.revision;
+    if(!['create','save'].includes(action)||(action==='save'&&(!Number.isInteger(revision)||revision<0||revision>=2147483647)))
+      throw Error('Invalid dependency action or saved revision. Refresh dependencies.');
+    const fields=['app_key','service_key','contract_key','min_version','max_version','auth_mode','importance'];
+    const m=Object.fromEntries(fields.map(k=>[k,typeof editor[k]==='string'?editor[k].trim():'']));
+    if(![m.app_key,m.service_key,m.contract_key].every(x=>versionKey.test(x)))throw Error('Choose a registered application and service, and enter a valid contract key.');
+    if(compareVersions(m.min_version,m.max_version)>=0)throw Error('Minimum version must be lower than the exclusive maximum.');
+    if(!authMode.test(m.auth_mode))throw Error('Enter an explicit authentication mode label (e.g. user-jwt).');
+    if(!['required','optional'].includes(m.importance))throw Error('Choose required or optional dependency.');
+    m.required_operations=operationList(editor.required_operations);m.optional_operations=operationList(editor.optional_operations);
+    if(!validOperations(m.required_operations,1)||!validOperations(m.optional_operations)||
+      new Set([...m.required_operations,...m.optional_operations]).size!==m.required_operations.length+m.optional_operations.length)
+      throw Error('Use 1–16 distinct required and 0–16 optional resource.operation labels, with no overlap or wildcards.');
+    if(typeof editor.offline_fallback!=='boolean'||typeof editor.active!=='boolean'||(action==='create'&&!editor.active))throw Error('Invalid dependency options.');
+    m.offline_fallback=editor.offline_fallback;m.active=editor.active;
+    return {action,expected_revision:revision,metadata:m};
+  }
+  function dependencyEditor(row,service) {
+    if(!row)return {action:'create',revision:null,app_key:'',service_key:service,contract_key:'',min_version:'1.0.0',max_version:'2.0.0',
+      auth_mode:'',importance:'required',required_operations:'',optional_operations:'',offline_fallback:false,active:true};
+    return {...row,action:'save',required_operations:row.required_operations.join('\n'),optional_operations:row.optional_operations.join('\n')};
+  }
+  function validDependency(row,service) {
+    try{
+      if(row.service_key!==service||!Number.isInteger(row.revision)||row.revision<0)return false;
+      dependencyChange(dependencyEditor(row,service));return true;
+    }catch{return false;}
+  }
+  function dependencyFailure(error) {
+    const code=String(error?.code||'');
+    if(['PGRST202','PGRST204','PGRST205','42P01','42703','42883'].includes(code))return {status:'unavailable',message:'Dependency registry is not deployed in this database yet.'};
+    if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))return {status:'error',message:'Dependency access denied for this account.'};
+    if(code==='23505'||code==='40001')return {status:'error',reconcile:true,message:'Dependency already exists or changed. Cancel and refresh before retrying.'};
+    if(['22023','22P02','23514'].includes(code))return {status:'error',message:'Dependency metadata rejected. Check version range, operations and authentication mode.'};
+    if(code==='55000')return {status:'error',message:'A retired application or service cannot have an active dependency.'};
+    if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete dependency directory unavailable (250-record limit).'};
+    if(code==='AK_SCOPE')return {status:'error',message:'Dependency results could not be verified for this account and service.'};
+    return {status:'error',reconcile:true,message:'Dependency action was not confirmed. Cancel and refresh to reconcile saved state.'};
+  }
+  // Only explicit string declarations are inspected. Numeric or unrelated JSON
+  // values are never used or reserialized. Canonical text comes from R2B.
+  function versionEvidence(row) {
+    if(typeof row.specification_text!=='string'||!/^[0-9a-f]{64}$/.test(row.specification_sha256||''))return null;
+    try {
+      const spec=JSON.parse(row.specification_text);
+      if(!spec||typeof spec!=='object'||Array.isArray(spec)||
+        !validOperations(spec.operations,0,250)||!Array.isArray(spec.auth_modes)||!spec.auth_modes.length||spec.auth_modes.length>32||
+        spec.auth_modes.some(x=>typeof x!=='string'||!authMode.test(x))||new Set(spec.auth_modes).size!==spec.auth_modes.length)return null;
+      return {operations:new Set(spec.operations),authModes:new Set(spec.auth_modes)};
+    }catch{return null;}
+  }
+  function compareCandidate(dep,row,evidence=versionEvidence(row)) {
+    if(row.service_key!==dep.service_key||row.contract_key!==dep.contract_key)return {status:'unknown',reason:'Different contract'};
+    if(row.lifecycle!=='published')return {status:'incompatible',reason:'Deprecated or no longer published; not recommended for a new selection'};
+    if(!versionNumber.test(row.version))return {status:'unknown',reason:'Unsupported version notation'};
+    if(compareVersions(row.version,dep.min_version)<0||compareVersions(row.version,dep.max_version)>=0)
+      return {status:'incompatible',reason:'Outside declared version range'};
+    if(!evidence)return {status:'unknown',reason:'Missing or invalid operations/auth_modes evidence'};
+    if(!evidence.authModes.has(dep.auth_mode))return {status:'incompatible',reason:'Declared authentication mode unavailable'};
+    const missing=dep.required_operations.filter(x=>!evidence.operations.has(x));
+    if(missing.length)return {status:'incompatible',reason:'Missing required: '+missing.join(', ')};
+    const optional=dep.optional_operations.filter(x=>!evidence.operations.has(x));
+    return optional.length?{status:'degraded',reason:'Missing optional: '+optional.join(', ')}:{status:'compatible',reason:'Declared range, required/optional operations and auth mode match'};
+  }
+  function dependencyAssessment(dep,versions,complete,app,service) {
+    if(!dep.active)return {status:'inactive',reason:'Dependency disabled; declaration retained',candidate:'',checks:[]};
+    if(!app||!service)return {status:'unknown',reason:'Application or service evidence unavailable',candidate:'',checks:[]};
+    if(app.lifecycle==='retired'||service.lifecycle==='retired')return {status:'incompatible',reason:'Application or service retired',candidate:'',checks:[]};
+    if(!complete)return {status:'unknown',reason:'Complete exact contract evidence unavailable',candidate:'',checks:[]};
+    const checks=versions.filter(v=>v.service_key===dep.service_key&&v.contract_key===dep.contract_key)
+      .map(v=>({version:v.version,...compareCandidate(dep,v)}));
+    if(!checks.length)return {status:'unknown',reason:'No published/deprecated version evidence for this contract',candidate:'',checks};
+    const ordered=checks.filter(x=>versionNumber.test(x.version)).sort((a,b)=>compareVersions(b.version,a.version));
+    const best=ordered.find(x=>x.status==='compatible')||ordered.find(x=>x.status==='degraded');
+    if(best)return {...best,candidate:best.version,checks};
+    if(checks.some(x=>x.status==='unknown'))return {status:'unknown',reason:'No verified matching candidate; some evidence is incomplete',candidate:'',checks};
+    return {status:'incompatible',reason:'No currently published candidate meets the declared requirements',candidate:'',checks};
+  }
+  function dependencyRows(rows,versions,complete,apps,service,query='') {
+    return find(rows,query,['app_key','service_key','contract_key','auth_mode','importance']).map(dep=>{
+      const app=apps.find(a=>a.app_key===dep.app_key);
+      const assessment=dependencyAssessment(dep,versions,complete,app,service);
+      return {...dep,...assessment,appLabel:app?.name||dep.app_key,
+        rangeLabel:dep.min_version+' inclusive → '+dep.max_version+' exclusive',
+        requiredLabel:dep.required_operations.join(', '),optionalLabel:dep.optional_operations.join(', ')||'None',
+        fallbackLabel:dep.offline_fallback?'Declared (not verified)':'Not declared',
+        candidateLabel:assessment.candidate||'None established',
+        checks:assessment.checks.map(x=>({...x,label:'v'+x.version+' · '+x.status+' — '+x.reason}))};
+    });
+  }
+  function dependencyImpact(rows,versions,target,complete,apps,service) {
+    if(!complete||!target)return [];
+    const row=versions.find(v=>requestTarget(v)===target);
+    if(!row)return [];
+    return rows.filter(d=>d.active&&d.contract_key===row.contract_key&&d.service_key===row.service_key).map(d=>{
+      const app=apps.find(a=>a.app_key===d.app_key);
+      const assessed=!app||!service?{status:'unknown',reason:'Application or service evidence unavailable'}:
+        app.lifecycle==='retired'||service.lifecycle==='retired'?{status:'incompatible',reason:'Application or service retired'}:compareCandidate(d,row);
+      return {app_key:d.app_key,importance:d.importance,...assessed,label:(app?.name||d.app_key)+' ('+d.app_key+') · '+d.importance+' · '+assessed.status+' — '+assessed.reason};
+    });
+  }
   function adapter(factory) {
     if (typeof factory !== 'function') throw new Error('Registry factory required');
     return {
@@ -170,6 +284,26 @@
             ? 'Registered '+key+' as proposed metadata. No service access was granted.'
             : 'Key '+key+' is already registered. The existing entry was not changed.'};
         } catch (error) { return registrationFailure(error); }
+      },
+      async dependencies(client,service,owner) {
+        if(!client||!service||!owner)return {...dependencyFailure({code:'28000'}),dependencies:[],versions:[],complete:false};
+        try {
+          const api=factory(client,{owner}),dependencies=await api.listDependencies(service);
+          if(dependencies.some(d=>!validDependency(d,service)))throw {code:'AK_SCOPE'};
+          // Missing version evidence is distinct from an empty, complete directory.
+          try{return {status:'ready',dependencies,versions:await api.listExactContracts(service),complete:true};}
+          catch{return {status:'ready',dependencies,versions:[],complete:false,message:'Exact contract evidence unavailable; compatibility is unknown.'};}
+        }catch(error){return {...dependencyFailure(error),dependencies:[],versions:[],complete:false};}
+      },
+      async changeDependency(client,change,owner) {
+        if(!client||!owner)return dependencyFailure({code:'28000'});
+        try {
+          const data=await factory(client,{owner}).changeDependency(change);
+          const revision=change.action==='create'?0:change.expected_revision+1,m=change.metadata;
+          if(!data||data.action!==change.action||data.revision!==revision||['app_key','service_key','contract_key'].some(k=>data[k]!==m[k]))
+            return dependencyFailure(null);
+          return {status:'ready',message:'Dependency declaration saved. Compatibility is metadata only; no service access was granted.'};
+        }catch(error){return dependencyFailure(error);}
       },
       async requests(client,owner) {
         if(!client||!owner)return {...requestFailure({code:'28000'}),requests:[]};
@@ -236,7 +370,7 @@
       }
     };
   }
-  const tabs = Object.freeze(['apps','services','library','manage','requests']);
+  const tabs = Object.freeze(['apps','services','library','manage','requests','dependencies']);
   const find = (rows,query,fields) => {
     const term = String(query || '').trim().toLocaleLowerCase();
     return rows.filter(row => !term || fields.some(key => String(row[key] ?? '').toLocaleLowerCase().includes(term)));
@@ -275,7 +409,7 @@
       reviewerLabel:row.reviewed_by?'Registry owner':'Not recorded',deciderLabel:row.decided_by?'Registry owner':'Not recorded'
     }));
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction };
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, compareCandidate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();
