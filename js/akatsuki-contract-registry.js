@@ -41,6 +41,27 @@
       registerService: metadata => register('service',metadata),
       listApps: () => query('akatsuki_contract_apps',q => q.order('app_key')),
       listServices: () => query('akatsuki_contract_services',q => q.order('service_key')),
+      // Access request records are metadata only. They never authorize service calls.
+      listRequests: () => {
+        if (!owner) throw new Error('Owner required');
+        return query('akatsuki_contract_requests',q=>q.order('requested_at',{ascending:false}).order('request_id'),
+          row=>typeof row.request_id==='string' && /^[0-9a-f-]{36}$/.test(row.request_id) &&
+            ['app_key','service_key','contract_key','version','purpose'].every(k=>typeof row[k]==='string') &&
+            Array.isArray(row.requested_scopes) && row.requested_scopes.every(x=>typeof x==='string') &&
+            Object.hasOwn({requested:0,reviewed:1,approved:2,rejected:2},row.status) &&
+            row.revision==={requested:0,reviewed:1,approved:2,rejected:2}[row.status] &&
+            (row.status==='requested'||row.reviewed_by===owner) &&
+            (!['approved','rejected'].includes(row.status)||row.decided_by===owner),
+          'user_id,request_id,app_key,service_key,contract_key,version,requested_scopes,purpose,status,revision,requested_at,reviewed_at,reviewed_by,review_note,decided_at,decided_by,decision_note');
+      },
+      changeRequest: async change => {
+        if (!owner) throw new Error('Owner required');
+        const {data,error}=await client.rpc('akatsuki_contract_request_change',{
+          p_action:change.action,p_request_id:change.request_id,p_expected_revision:change.expected_revision,p_payload:change.payload
+        });
+        if(error)throw error;
+        return data;
+      },
       // Separate owner-only management read. Keep the discovery API unchanged.
       listManagedContracts: serviceKey => {
         if (!owner || typeof serviceKey!=='string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(serviceKey))
