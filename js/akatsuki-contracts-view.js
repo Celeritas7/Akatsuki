@@ -55,6 +55,48 @@
       return {status:'error',message:'Registration metadata was rejected. Check the key, name, URLs and declared identity realms.'};
     return {status:'error',message:'Registration was not confirmed. Refresh the directory before retrying; the same key cannot overwrite an existing entry.'};
   }
+  const versionKey=/^[a-z0-9][a-z0-9_-]{1,63}$/;
+  const versionNumber=/^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+  function versionChange(service,editor) {
+    const action=editor?.action,key=String(editor?.key??'').trim(),version=String(editor?.version??'').trim();
+    if (!versionKey.test(service) || !versionKey.test(key)) throw new Error('Contract key must have 2–64 lowercase letters, digits, underscores or hyphens.');
+    if (!versionNumber.test(version)) throw new Error('Use a canonical numeric version such as 1.0.0 (no leading zeros).');
+    if (!['create','save','review','publish','deprecate'].includes(action)) throw new Error('Invalid lifecycle action.');
+    const revision=action==='create'?null:editor.revision;
+    if (action!=='create' && (!Number.isInteger(revision)||revision<0||revision>=2147483647))
+      throw new Error('Invalid saved revision. Refresh versions.');
+    let specification=null;
+    if (action==='create'||action==='save') {
+      try { specification=JSON.parse(editor.spec); } catch { throw new Error('Enter valid JSON for the specification.'); }
+      if (!specification || typeof specification!=='object'||Array.isArray(specification))
+        throw new Error('Specification must be a JSON object.');
+      if (new TextEncoder().encode(JSON.stringify(specification)).length>32768)
+        throw new Error('Specification is too large (maximum 32 KiB).');
+    }
+    return {action,service_key:service,contract_key:key,version,expected_revision:revision,specification};
+  }
+  function lifecycleFailure(error) {
+    const code=String(error?.code||'');
+    if (['PGRST202','PGRST204','PGRST205','42703','42883','42P01'].includes(code))
+      return {status:'unavailable',message:'Contract lifecycle is not deployed in this database yet. Published discovery remains separate.'};
+    if (['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
+      return {status:'error',message:'Contract lifecycle access denied. Check your session and permissions.'};
+    if (code==='23505') return {status:'error',message:'This version already exists. No existing version was overwritten.'};
+    if (code==='40001') return {status:'error',message:'The saved version changed. Cancel and refresh versions before retrying.'};
+    if (code==='55000') return {status:'error',message:'Lifecycle transition rejected. Refresh and check the saved review and version state.'};
+    if (code==='22023') return {status:'error',message:'Version or specification rejected. Check the numeric version and JSON object size.'};
+    if (code==='54000'||code==='AK_INCOMPLETE') return {status:'error',message:'Complete version directory unavailable (250-version limit per service).'};
+    if (code==='AK_SCOPE') return {status:'error',message:'Version results could not be verified for this account and service.'};
+    return {status:'error',message:'Lifecycle action was not confirmed. Refresh versions to check the saved state before retrying.'};
+  }
+  function allowedVersionAction(action,row,retired=false) {
+    if (!row || !versionKey.test(row.contract_key) || !versionNumber.test(row.version)) return false;
+    if (action==='deprecate') return row.lifecycle==='published'&&!row.deprecated_at;
+    if (retired || row.lifecycle!=='draft') return false;
+    if (action==='save') return true;
+    if (action==='review') return !row.reviewed_at && !row.reviewed_sha256;
+    return action==='publish'&&!!row.reviewed_at&&/^[0-9a-f]{64}$/.test(row.reviewed_sha256||'');
+  }
   function adapter(factory) {
     if (typeof factory !== 'function') throw new Error('Registry factory required');
     return {
@@ -80,6 +122,24 @@
             : 'Key '+key+' is already registered. The existing entry was not changed.'};
         } catch (error) { return registrationFailure(error); }
       },
+      async managedContracts(client,serviceKey,owner) {
+        if(!client||!owner||!serviceKey)return {status:'error',message:'Choose a registered service while signed in.',contracts:[]};
+        try { return {status:'ready',contracts:await factory(client,{owner}).listManagedContracts(serviceKey)}; }
+        catch(error){return {...lifecycleFailure(error),contracts:[]};}
+      },
+      async changeVersion(client,change,owner) {
+        if(!client||!owner)return lifecycleFailure({code:'28000'});
+        try {
+          const data=await factory(client,{owner}).changeVersion(change);
+          const expected=change.action==='create'?0:change.expected_revision+1;
+          const lifecycle=change.action==='publish'?'published':change.action==='deprecate'?'deprecated':'draft';
+          if(!data||data.action!==change.action||data.service_key!==change.service_key||
+            data.contract_key!==change.contract_key||data.version!==change.version||
+            data.revision!==expected||data.lifecycle!==lifecycle)return lifecycleFailure(null);
+          const labels={create:'Draft created.',save:'Draft saved. Review is required again.',review:'Saved draft reviewed by the registry owner.',publish:'Version published. No service access was granted.',deprecate:'Version deprecated; published content is preserved.'};
+          return {status:'ready',message:labels[change.action]};
+        } catch(error){return lifecycleFailure(error);}
+      },
       async contracts(client, serviceKey, owner) {
         if (!client || !serviceKey) return { status: 'ready', contracts: [] };
         try { return { status: 'ready', contracts: await factory(client, owner ? {owner} : undefined).listContracts(serviceKey) }; }
@@ -87,7 +147,7 @@
       }
     };
   }
-  const tabs = Object.freeze(['apps','services','library']);
+  const tabs = Object.freeze(['apps','services','library','manage']);
   const find = (rows,query,fields) => {
     const term = String(query || '').trim().toLocaleLowerCase();
     return rows.filter(row => !term || fields.some(key => String(row[key] ?? '').toLocaleLowerCase().includes(term)));
@@ -118,7 +178,7 @@
         specificationLabel:spec.length>64000?spec.slice(0,64000)+'\n… Preview truncated at 64,000 characters.':spec};
     });
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure };
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();
