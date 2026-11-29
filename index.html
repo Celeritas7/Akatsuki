@@ -679,18 +679,27 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <h2 style="color:#fdba74">Registry · Applications and services</h2>
           <p>Declarations and published metadata, not service access grants. Registry approval does not enable service access. Applications call independent services directly.</p>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
-            <button type="button" class="aka-action" onClick="{{ reloadContracts }}">Refresh registry</button>
-            <button type="button" class="aka-action" onClick="{{ goHub }}">Legacy Hub</button>
+            <button type="button" class="aka-action" onClick="{{ reloadContracts }}" disabled="{{ registryEditorLocked }}">Refresh registry</button>
+            <button type="button" class="aka-action" onClick="{{ goHub }}" disabled="{{ registryEditorLocked }}">Legacy Hub</button>
           </div>
         </div>
         <nav aria-label="Registry sections" style="display:flex;flex-wrap:wrap;gap:8px">
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsAppsTab }}" onClick="{{ showContractApps }}">Applications</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsServicesTab }}" onClick="{{ showContractServices }}">Services</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}">Contract library</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsManageTab }}" onClick="{{ showContractManage }}">Manage versions</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}">Access requests</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsAppsTab }}" onClick="{{ showContractApps }}" disabled="{{ registryEditorLocked }}">Applications</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsServicesTab }}" onClick="{{ showContractServices }}" disabled="{{ registryEditorLocked }}">Services</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}" disabled="{{ registryEditorLocked }}">Contract library</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsManageTab }}" onClick="{{ showContractManage }}" disabled="{{ registryEditorLocked }}">Manage versions</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}" disabled="{{ registryEditorLocked }}">Access requests</button>
         </nav>
         <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
+        <sc-if value="{{ registryActionHasNotice }}">
+          <p role="status" aria-live="polite" class="aka-contract-note" style="margin:0;color:#fdba74">{{ registryActionNotice }}</p>
+        </sc-if>
+        <sc-if value="{{ registryEditorLocked }}">
+          <section aria-label="Registry editor protection" class="aka-contract-card" style="display:flex;flex-direction:column;gap:8px">
+            <p role="status" aria-live="polite" style="margin:0">{{ registryEditorStatus }}</p>
+            <sc-if value="{{ registryOfflineCancel }}"><button type="button" class="aka-action" onClick="{{ cancelActiveRegistryEditor }}">Cancel current editor</button></sc-if>
+          </section>
+        </sc-if>
         <sc-if value="{{ registrationHasMessage }}">
           <p role="status" aria-live="polite" class="aka-contract-note" style="margin:0;color:{{ registrationMessageColor }}">{{ registrationMessage }}</p>
         </sc-if>
@@ -719,7 +728,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                 </div>
               </sc-if>
               <div style="display:flex;flex-wrap:wrap;gap:8px">
-                <button type="button" class="aka-action primary" onClick="{{ submitRegistration }}" disabled="{{ registrationBusy }}">{{ registrationSubmitLabel }}</button>
+                <button type="button" class="aka-action primary" onClick="{{ submitRegistration }}" disabled="{{ registrySubmitBlocked }}">{{ registrationSubmitLabel }}</button>
                 <button type="button" class="aka-action" onClick="{{ cancelRegistration }}" disabled="{{ registrationBusy }}">Cancel registration</button>
               </div>
             </section>
@@ -766,7 +775,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                     <h3>{{ service.name }}</h3>
                     <p>{{ service.service_key }} · {{ service.lifecycle }}</p>
                     <p>Maintainer: {{ service.maintainerLabel }}</p>
-                    <button type="button" class="aka-action" onClick="{{ service.select }}">View contract versions</button>
+                    <button type="button" class="aka-action" onClick="{{ service.select }}" disabled="{{ registryEditorLocked }}">View contract versions</button>
                     <details>
                       <summary>Service details</summary>
                       <p>Declared identity realms: {{ service.realmsLabel }}</p>
@@ -784,7 +793,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
               <h2 style="margin:0;font-size:1.05rem">Access requests</h2>
               <p class="aka-contract-note" style="margin:0;color:#fdba74;font-weight:600">Registry approval does not enable service access.</p>
               <p class="aka-contract-note" style="margin:0">Record the application, exact published contract version, requested resource.operation labels and purpose. These are declarations, not verified permissions. Review and decisions are made by the registry owner, not an independent service administrator. Do not enter secrets or private payloads.</p>
-              <p class="aka-contract-note" style="margin:0">Changing tabs or refreshing discards unsaved edits. An already-submitted request may still complete.</p>
+              <p class="aka-contract-note" style="margin:0">Finish or cancel the current editor before changing tabs or refreshing. A dispatched request cannot be cancelled retroactively.</p>
               <button type="button" class="aka-action" onClick="{{ refreshAccess }}" disabled="{{ accessRefreshDisabled }}">Refresh requests</button>
               <div role="status" aria-live="polite" class="aka-contract-note">{{ accessStatusText }}</div>
               <sc-if value="{{ accessHasMessage }}"><p role="status" aria-live="polite" style="margin:0;color:{{ accessMessageColor }}">{{ accessMessage }}</p></sc-if>
@@ -825,7 +834,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                       <label><span class="aka-contract-note">Review or decision note (required)</span><textarea class="aka-contract-field" rows="3" maxlength="1000" value="{{ accessEditor.note }}" onChange="{{ editAccessNote }}" disabled="{{ accessBusy }}"></textarea></label>
                     </sc-if>
                     <div style="display:flex;flex-wrap:wrap;gap:8px">
-                      <button type="button" class="aka-action primary" onClick="{{ submitAccess }}" disabled="{{ accessBusy }}">{{ accessSubmitLabel }}</button>
+                      <button type="button" class="aka-action primary" onClick="{{ submitAccess }}" disabled="{{ registrySubmitBlocked }}">{{ accessSubmitLabel }}</button>
                       <button type="button" class="aka-action" onClick="{{ cancelAccess }}" disabled="{{ accessBusy }}">Cancel request action</button>
                     </div>
                   </section>
@@ -857,14 +866,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
               <h2 style="margin:0;font-size:1.05rem">Manage contract versions</h2>
               <p class="aka-contract-note" style="margin:0">Drafts are private to the registry owner and absent from consumer discovery. Review is an explicit owner check, not independent approval or verification of the service. Published specifications cannot be edited. Create a new version for changes.</p>
               <label><span class="aka-contract-note">Manage service</span>
-                <select class="aka-contract-field" value="{{ managedService }}" onChange="{{ changeManagedService }}">
+                <select class="aka-contract-field" value="{{ managedService }}" onChange="{{ changeManagedService }}" disabled="{{ registryEditorLocked }}">
                   <option value="">Choose a registered service</option>
                   <sc-for list="{{ contractServiceOptions }}" as="service">
                     <option value="{{ service.service_key }}">{{ service.name }} · {{ service.service_key }}</option>
                   </sc-for>
                 </select>
               </label>
-              <p class="aka-contract-note" style="margin:0">Changing service, tab or refreshing the registry discards unsaved edits. An already-submitted request may still complete.</p>
+              <p class="aka-contract-note" style="margin:0">Finish or cancel the current editor before changing service, tab or refreshing. A dispatched request cannot be cancelled retroactively.</p>
               <button type="button" class="aka-action" onClick="{{ refreshManaged }}" disabled="{{ managedRefreshDisabled }}">Refresh versions</button>
               <div role="status" aria-live="polite" class="aka-contract-note">{{ managedStatusText }}</div>
               <sc-if value="{{ managedHasMessage }}"><p role="status" aria-live="polite" style="margin:0;color:{{ managedMessageColor }}">{{ managedMessage }}</p></sc-if>
@@ -886,7 +895,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                       <pre class="aka-contract-spec">{{ managedEditor.spec }}</pre>
                     </sc-if>
                     <div style="display:flex;flex-wrap:wrap;gap:8px">
-                      <button type="button" class="aka-action primary" onClick="{{ submitVersion }}" disabled="{{ managedBusy }}">{{ managedSubmitLabel }}</button>
+                      <button type="button" class="aka-action primary" onClick="{{ submitVersion }}" disabled="{{ registrySubmitBlocked }}">{{ managedSubmitLabel }}</button>
                       <button type="button" class="aka-action" onClick="{{ cancelVersion }}" disabled="{{ managedBusy }}">Cancel version action</button>
                     </div>
                   </section>
@@ -1495,10 +1504,12 @@ class Component extends DCLogic {
     if(panel) newTask ? panel.openNew() : panel.open();
   }
   selectView(view) {
+    if(this.state.view==='contracts'&&!this.registryMayNavigate())return;
     const next={view,compose:false};
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
     if(this.state.view==='contracts' && view!=='contracts') {
       ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess();
+      this.resetRegistryCoordination();
       Object.assign(next,this.emptyContracts('idle'));
     }
     this.setState(next,()=>{
@@ -1510,6 +1521,8 @@ class Component extends DCLogic {
   _contractsRequest = 0;
   _versionsRequest = 0;
   _contractsStopped = false;
+  _registryDeferredRefresh = false;
+  _registryReconcile = null;
   _accessEpoch = 0;
   _accessTargetRead = 0;
   _accessPending = null;
@@ -1518,6 +1531,59 @@ class Component extends DCLogic {
   _managePending = null;
   _registrationEpoch = 0;
   _registrationPending = null;
+  registryPending() {
+    return !!(this._registrationPending||this._managePending||this._accessPending);
+  }
+  registryEditor() {
+    if(this.state.registrationDraft)return 'registration';
+    if(this.state.managedEditor)return 'version';
+    if(this.state.accessEditor)return 'request';
+    return null;
+  }
+  registryMayNavigate() {
+    if(this.registryPending()||this.registryEditor())return false;
+    return true;
+  }
+  registryMaySubmit(kind) {
+    return !this.registryPending() && this.registryEditor()===kind && !this._registryReconcile;
+  }
+  resetRegistryCoordination() {
+    this._registryDeferredRefresh=false;
+    this._registryReconcile=null;
+  }
+  registryConnectivityChanged() {
+    if(this.state.view!=='contracts'||this._contractsStopped)return;
+    if(!this.registryMayNavigate()){
+      this._registryDeferredRefresh=true;
+      // Keep the current draft and request ticket; offline rows remain hidden.
+      this.forceUpdate();
+      return;
+    }
+    this.loadContracts();
+  }
+  cancelActiveRegistryEditor() {
+    const ticket=this.accountTicket(),kind=this.registryEditor();
+    if(this.registryPending())return;
+    if(kind==='registration')this.cancelRegistration(ticket,this._registrationEpoch);
+    if(kind==='version')this.cancelVersion(ticket,this._manageEpoch);
+    if(kind==='request')this.cancelAccess(ticket,this._accessEpoch);
+  }
+  registryWriteFailed(kind,result) {
+    if(result.reconcile===true){
+      this._registryReconcile=kind;
+      this._registryDeferredRefresh=true;
+    }
+  }
+  registryAfterCancel(ticket) {
+    if(!this.accountCurrent(ticket)||!this.contractsCurrent(ticket.owner)||!this.registryMayNavigate())return;
+    if(this._registryDeferredRefresh||this._registryReconcile){
+      const notice=this._registryReconcile?'Previous write was not confirmed. Reloading saved registry state; inspect it before starting another action.':'Reloading registry after connectivity changed.';
+      this._registryReconcile=null;
+      this.setState({registryActionNotice:notice},()=>{
+        if(this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner))this.loadContracts();
+      });
+    }
+  }
   invalidateRegistration() {
     ++this._registrationEpoch;
     this._registrationPending=null;
@@ -1537,7 +1603,7 @@ class Component extends DCLogic {
     ++this._accessEpoch; ++this._accessTargetRead; this._accessPending=null;
   }
   emptyContracts(status='idle') {
-    return {...this.emptyManagement(),...this.emptyAccess(),contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
+    return {...this.emptyManagement(),...this.emptyAccess(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
       contractServiceKey:'',contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',
       contractsTab:'apps',contractsSearch:'',registrationDraft:null,registrationKind:null,registrationBusy:false,registrationMessage:'',registrationError:false};
   }
@@ -1545,7 +1611,7 @@ class Component extends DCLogic {
     const owner=session?.user?.id||null;
     if(owner===this._contractsOwner) return;
     this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess();
-    clearTimeout(this._contractsQueued);
+    clearTimeout(this._contractsQueued); this.resetRegistryCoordination();
     this.setState(this.emptyContracts(owner?'idle':'signed-out'));
     if(owner && this.state.view==='contracts') this._contractsQueued=setTimeout(()=>this.loadContracts(),0);
   }
@@ -1554,11 +1620,12 @@ class Component extends DCLogic {
       owner===this.state.session?.user?.id && this.state.view==='contracts';
   }
   async loadContracts() {
-    if(this._contractsStopped || this.state.view!=='contracts') return;
+    if(this._contractsStopped || this.state.view!=='contracts' || !this.registryMayNavigate()) return;
+    this._registryDeferredRefresh=false;
     const request=++this._contractsRequest; ++this._versionsRequest;
     const owner=this.state.session?.user?.id||null;
-    const priorService=this.state.contractsDataOwner===owner?this.state.contractServiceKey:'';
-    const priorManaged=this.state.contractsDataOwner===owner?this.state.managedService:'';
+    const priorService=this.state.contractsDataOwner===owner?this.state.contractServiceKey:(this.state.contractsStatus==='unavailable'?this.state.contractServiceKey:'');
+    const priorManaged=this.state.contractsDataOwner===owner?this.state.managedService:(this.state.contractsStatus==='unavailable'?this.state.managedService:'');
     this.invalidateManagement(); this.invalidateAccess();
     const blank={...this.emptyManagement(),...this.emptyAccess(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
       contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',contractsMessage:''};
@@ -1566,7 +1633,7 @@ class Component extends DCLogic {
       this.setState({...blank,contractsStatus:'signed-out'}); return;
     }
     if(navigator.onLine===false || !window.AkatsukiContractRegistry || !window.AkatsukiContractsView) {
-      this.setState({...blank,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
+      this.setState({...blank,managedService:priorManaged,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
     }
     this.setState({...blank,contractsStatus:'loading'});
     let result;
@@ -1595,12 +1662,12 @@ class Component extends DCLogic {
   }
   openRegistration(kind,ticket,epoch) {
     if(!['app','service'].includes(kind) || !this.registrationCurrent(ticket,epoch) ||
-       !this.registrationReady(ticket) || this.state.registrationDraft || this._registrationPending) return;
+       !this.registrationReady(ticket) || !this.registryMayNavigate() || this.state.contractsTab!==(kind==='app'?'apps':'services')) return;
     if(this.registrationLimit(kind)) {
       this.setState({registrationMessage:'Registration unavailable: this directory has reached its 250-record display limit.',registrationError:true});return;
     }
     this.invalidateRegistration();
-    this.setState({registrationKind:kind,registrationDraft:{key:'',name:'',realms:'',repository_url:'',home_url:'',
+    this.setState({registryActionNotice:'',registrationKind:kind,registrationDraft:{key:'',name:'',realms:'',repository_url:'',home_url:'',
       offline_capable:false,maintainer:'',discovery_url:'',endpoint_url:''},registrationBusy:false,
       registrationMessage:'',registrationError:false});
   }
@@ -1610,9 +1677,9 @@ class Component extends DCLogic {
     this.setState(s=>({registrationDraft:{...s.registrationDraft,[field]:value},registrationMessage:'',registrationError:false}));
   }
   cancelRegistration(ticket,epoch) {
-    if(!this.registrationCurrent(ticket,epoch) || this._registrationPending) return;
+    if(!this.registrationCurrent(ticket,epoch) || this.registryPending() || this.registryEditor()!=='registration') return;
     this.invalidateRegistration();
-    this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false});
+    this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false},()=>this.registryAfterCancel(ticket));
   }
   registrationClient(token) {
     const cfg=this.cfg();
@@ -1624,7 +1691,7 @@ class Component extends DCLogic {
     });
   }
   async submitRegistration(ticket,epoch) {
-    if(!this.registrationCurrent(ticket,epoch) || this._registrationPending || !this.state.registrationDraft) return;
+    if(!this.registrationCurrent(ticket,epoch) || !this.registryMaySubmit('registration')) return;
     if(!this.registrationReady(ticket)) {
       this.setState({registrationMessage:'Registry unavailable. Connect and refresh before registering.',registrationError:true});return;
     }
@@ -1647,17 +1714,18 @@ class Component extends DCLogic {
     if(this._registrationPending!==pending || !this.registrationCurrent(ticket,epoch)) return;
     this._registrationPending=null;
     if(!['created','already_registered'].includes(result.status)) {
+      this.registryWriteFailed('registration',result);
       this.setState({registrationBusy:false,registrationMessage:result.message,registrationError:true});return;
     }
     this.invalidateRegistration();
     const completedEpoch=this._registrationEpoch;
     this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:result.message,
-      registrationError:false,contractsTab:kind==='app'?'apps':'services',contractsSearch:''},()=>{
+      registrationError:false,registryActionNotice:'',contractsTab:kind==='app'?'apps':'services',contractsSearch:''},()=>{
       if(this.registrationCurrent(ticket,completedEpoch))this.loadContracts();
     });
   }
   setContractTab(tab) {
-    if(!['apps','services','library','manage','requests'].includes(tab)) return;
+    if(!['apps','services','library','manage','requests'].includes(tab) || !this.registryMayNavigate()) return;
     if(this.state.contractsTab!==tab) {
       this.invalidateManagement(); this.invalidateAccess();
       const service=this.state.contractServiceKey;
@@ -1678,7 +1746,7 @@ class Component extends DCLogic {
     return this.registrationReady(ticket)&&this.state.accessStatus==='ready';
   }
   async loadAccess(ticket,epoch,message='') {
-    if(!this.accessCurrent(ticket,epoch)||!this.registrationReady(ticket)||this._accessPending)return;
+    if(!this.accessCurrent(ticket,epoch)||!this.registrationReady(ticket)||!this.registryMayNavigate())return;
     this.invalidateAccess();const current=this._accessEpoch;
     this.setState({...this.emptyAccess(),accessStatus:'loading',accessMessage:message});
     const view=window.AkatsukiContractsView;
@@ -1692,7 +1760,7 @@ class Component extends DCLogic {
   }
   newRequestId(){return crypto.randomUUID();}
   openAccess(action,row,ticket,epoch) {
-    if(!this.accessCurrent(ticket,epoch)||!this.accessReady(ticket)||this.state.accessEditor||this._accessPending)return;
+    if(!this.accessCurrent(ticket,epoch)||!this.accessReady(ticket)||!this.registryMayNavigate())return;
     let editor;
     if(action==='submit'){
       if(this.state.accessRows.length>=250||!this.state.contractApps.some(r=>r.lifecycle!=='retired')||!this.state.contractServices.some(r=>r.lifecycle!=='retired'))return;
@@ -1706,7 +1774,7 @@ class Component extends DCLogic {
         scopes:saved.requested_scopes.join(' · '),purpose:saved.purpose,review:saved.review_note||'Not recorded'};
     }
     ++this._accessEpoch;
-    this.setState({accessEditor:editor,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:''});
+    this.setState({registryActionNotice:'',accessEditor:editor,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:''});
   }
   editAccess(field,value,ticket,epoch) {
     if(!this.accessCurrent(ticket,epoch)||this._accessPending)return;
@@ -1733,12 +1801,12 @@ class Component extends DCLogic {
     this.setState({accessTargetStatus:result.status,accessTargetMessage:result.message||'',accessVersions:result.status==='ready'?result.versions:[]});
   }
   cancelAccess(ticket,epoch) {
-    if(!this.accessCurrent(ticket,epoch)||this._accessPending)return;
+    if(!this.accessCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='request')return;
     ++this._accessEpoch; ++this._accessTargetRead;
-    this.setState({accessEditor:null,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',accessMessage:'',accessError:false});
+    this.setState({accessEditor:null,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',accessMessage:'',accessError:false},()=>this.registryAfterCancel(ticket));
   }
   async submitAccess(ticket,epoch) {
-    if(!this.accessCurrent(ticket,epoch)||!this.accessReady(ticket)||this._accessPending||!this.state.accessEditor)return;
+    if(!this.accessCurrent(ticket,epoch)||!this.accessReady(ticket)||!this.registryMaySubmit('request'))return;
     const view=window.AkatsukiContractsView,editor=this.state.accessEditor;
     let change;try{change=view.requestChange(editor);}catch(e){this.setState({accessMessage:e.message,accessError:true});return;}
     if(change.action==='submit'){
@@ -1764,8 +1832,17 @@ class Component extends DCLogic {
     }catch(e){result=view.requestFailure(e);}
     if(this._accessPending!==pending||!this.accessCurrent(ticket,epoch))return;
     this._accessPending=null;
-    if(result.status!=='ready'){this.setState({accessBusy:false,accessMessage:result.message,accessError:true});return;}
-    await this.loadAccess(ticket,epoch,result.message);
+    if(result.status!=='ready'){
+      this.registryWriteFailed('request',result);
+      this.setState({accessBusy:false,accessMessage:result.message,accessError:true});return;
+    }
+    ++this._accessEpoch;
+    const completed=this._accessEpoch;
+    await new Promise(resolve=>this.setState({accessEditor:null,accessBusy:false,accessMessage:result.message,accessError:false,
+      registryActionNotice:(this._registryDeferredRefresh||navigator.onLine===false)?result.message:'',accessRows:[],accessStatus:'loading',accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:''},resolve));
+    if(!this.accessCurrent(ticket,completed))return;
+    if(this._registryDeferredRefresh||navigator.onLine===false)await this.loadContracts();
+    else await this.loadAccess(ticket,completed,result.message);
   }
   managementCurrent(ticket,epoch) {
     return this.accountCurrent(ticket) && this.contractsCurrent(ticket.owner) &&
@@ -1776,7 +1853,7 @@ class Component extends DCLogic {
       this.state.contractServices.some(s=>s.service_key===this.state.managedService);
   }
   async selectManagedService(service,ticket,epoch,message='') {
-    if(!this.managementCurrent(ticket,epoch)||!this.registrationReady(ticket))return;
+    if(!this.managementCurrent(ticket,epoch)||!this.registrationReady(ticket)||!this.registryMayNavigate())return;
     const selected=this.state.contractServices.some(s=>s.service_key===service)?service:'';
     this.invalidateManagement();
     const currentEpoch=this._manageEpoch,read=++this._manageRead;
@@ -1793,7 +1870,7 @@ class Component extends DCLogic {
     this.setState({managedStatus:result.status,managedStatusMessage:result.message||'',managedRows:result.status==='ready'?result.contracts:[]});
   }
   openVersion(action,row,ticket,epoch) {
-    if(!this.managementCurrent(ticket,epoch)||!this.managementReady(ticket)||this.state.managedEditor||this._managePending)return;
+    if(!this.managementCurrent(ticket,epoch)||!this.managementReady(ticket)||!this.registryMayNavigate())return;
     const service=this.state.contractServices.find(s=>s.service_key===this.state.managedService),retired=service.lifecycle==='retired';
     let editor;
     if(action==='create'){
@@ -1805,7 +1882,7 @@ class Component extends DCLogic {
       editor={action,key:current.contract_key,version:current.version,spec:JSON.stringify(current.specification,null,2),revision:current.revision};
     }
     ++this._manageEpoch;
-    this.setState({managedEditor:editor,managedMessage:'',managedError:false});
+    this.setState({registryActionNotice:'',managedEditor:editor,managedMessage:'',managedError:false});
   }
   editVersion(field,value,ticket,epoch) {
     if(!this.managementCurrent(ticket,epoch)||this._managePending)return;
@@ -1814,12 +1891,12 @@ class Component extends DCLogic {
     this.setState({managedEditor:{...editor,[field]:value},managedMessage:'',managedError:false});
   }
   cancelVersion(ticket,epoch) {
-    if(!this.managementCurrent(ticket,epoch)||this._managePending)return;
+    if(!this.managementCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='version')return;
     ++this._manageEpoch;
-    this.setState({managedEditor:null,managedMessage:'',managedError:false});
+    this.setState({managedEditor:null,managedMessage:'',managedError:false},()=>this.registryAfterCancel(ticket));
   }
   async submitVersion(ticket,epoch) {
-    if(!this.managementCurrent(ticket,epoch)||!this.managementReady(ticket)||this._managePending||!this.state.managedEditor)return;
+    if(!this.managementCurrent(ticket,epoch)||!this.managementReady(ticket)||!this.registryMaySubmit('version'))return;
     const view=window.AkatsukiContractsView,editor=this.state.managedEditor,service=this.state.managedService;
     let change;
     try {change=view.versionChange(service,editor);}
@@ -1847,17 +1924,27 @@ class Component extends DCLogic {
     if(this._managePending!==pending||!this.managementCurrent(ticket,epoch)||this.state.managedService!==service)return;
     this._managePending=null;
     if(result.status!=='ready'){
+      this.registryWriteFailed('version',result);
       this.setState({managedBusy:false,managedMessage:result.message,managedError:true});return;
     }
-    await this.selectManagedService(service,ticket,epoch,result.message);
+    ++this._manageEpoch;
+    const completed=this._manageEpoch;
+    await new Promise(resolve=>this.setState({managedEditor:null,managedBusy:false,managedMessage:result.message,managedError:false,
+      registryActionNotice:(this._registryDeferredRefresh||navigator.onLine===false)?result.message:'',managedRows:[],managedStatus:'loading'},resolve));
+    if(!this.managementCurrent(ticket,completed))return;
+    if(this._registryDeferredRefresh||navigator.onLine===false)await this.loadContracts();
+    else await this.selectManagedService(service,ticket,completed,result.message);
   }
   async selectContractService(serviceKey) {
     const owner=this.state.session?.user?.id||null;
-    if(!this.contractsCurrent(owner)||this.state.contractsDataOwner!==owner||this.state.contractsStatus!=='ready') return;
+    if(!this.contractsCurrent(owner)||this.state.contractsDataOwner!==owner||this.state.contractsStatus!=='ready'||!this.registryMayNavigate()) return;
     const request=++this._versionsRequest;
     const registered=this.state.contractServices.some(s=>s.service_key===serviceKey);
     const next={contractServiceKey:registered?serviceKey:'',contractVersions:[],contractVersionsStatus:registered?'loading':'idle',contractVersionsMessage:''};
-    if(this.state.contractsTab!=='library') Object.assign(next,{contractsTab:'library',contractsSearch:''});
+    if(this.state.contractsTab!=='library') {
+      this.invalidateManagement();this.invalidateAccess();
+      Object.assign(next,this.emptyManagement(),this.emptyAccess(),{contractsTab:'library',contractsSearch:''});
+    }
     this.setState(next);
     if(!registered) return;
     if(navigator.onLine===false) {
@@ -1967,7 +2054,7 @@ class Component extends DCLogic {
   state = {
     view: 'today', dailyView: 'channel', today: null, todayStatus: 'idle', todayMessage: '', viewAs: null, compose: false, flare: false, board: 'weekday',
     contractsTab:'apps', contractsSearch:'', contractsDataOwner:null, contractsStatus: 'idle', contractsMessage: '', contractApps: [], contractServices: [], contractServiceKey: '', contractVersions: [], contractVersionsStatus: 'idle', contractVersionsMessage: '',
-    registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false,
+    registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false,registryActionNotice:'',
     managedService:'',managedRows:[],managedStatus:'idle',managedStatusMessage:'',managedEditor:null,managedBusy:false,managedMessage:'',managedError:false,
     accessRows:[],accessStatus:'idle',accessStatusMessage:'',accessEditor:null,accessBusy:false,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
@@ -2009,7 +2096,7 @@ class Component extends DCLogic {
     window.addEventListener('offline',this.onTodayRefresh);
     this._todayTimer=setInterval(this.onTodayRefresh,60000);
     this._contractsStopped=false;
-    this.onRegistryConnectivity=()=>{if(this.state.view==='contracts')this.loadContracts();};
+    this.onRegistryConnectivity=()=>this.registryConnectivityChanged();
     window.addEventListener('online',this.onRegistryConnectivity);
     window.addEventListener('offline',this.onRegistryConnectivity);
     this.initLive();
@@ -2021,7 +2108,7 @@ class Component extends DCLogic {
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
-    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); clearTimeout(this._contractsQueued);
+    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
@@ -2259,6 +2346,7 @@ class Component extends DCLogic {
     const registryReady=!!registryView && !!S.session?.user?.id && S.contractsDataOwner===S.session.user.id &&
       S.contractsStatus==='ready' && navigator.onLine!==false;
     const registryQuery=S.contractsSearch||'';
+    const registryEditorLocked=!this.registryMayNavigate(),registryPending=this.registryPending();
     const registrationTicket=this.accountTicket(),registrationEpoch=this._registrationEpoch;
     const registrationEdit=field=>e=>this.editRegistration(field,e.target.value,registrationTicket,registrationEpoch);
     const registryApps=registryReady?registryView.applicationRows(S.contractApps,registryQuery):[];
@@ -2457,6 +2545,11 @@ class Component extends DCLogic {
       todayStatus:todayReady?'Shared reminders · refreshed '+new Date(todaySnapshot.updated).toLocaleTimeString() :
         !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
       reloadContracts:()=>this.loadContracts(),contractsReady:registryReady,
+      registryEditorLocked,registrySubmitBlocked:registryPending||!!this._registryReconcile||navigator.onLine===false,
+      registryOfflineCancel:registryEditorLocked&&!registryPending&&!registryReady,
+      registryActionHasNotice:!!S.registryActionNotice,registryActionNotice:S.registryActionNotice||'',
+      registryEditorStatus:registryPending?'A registry action is in progress. Wait for its result before navigating or refreshing.':this._registryReconcile?'The saved result must be checked. Cancel this editor to reload the saved state before another attempt.':navigator.onLine===false?'Offline. Your current editor is retained in memory. Reconnect to continue or explicitly cancel.':'Finish or cancel the current editor before switching sections, services or refreshing.',
+      cancelActiveRegistryEditor:()=>this.cancelActiveRegistryEditor(),
       registrationFormOpen:registryReady&&!!S.registrationDraft,registrationAppForm:S.registrationKind==='app',
       registrationServiceForm:S.registrationKind==='service',registrationDraft:S.registrationDraft||{},
       registrationTitle:S.registrationKind==='app'?'Register an application':'Register a service',

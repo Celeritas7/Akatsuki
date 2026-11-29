@@ -59,6 +59,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         return {...client,rpc:async(name,args)=>{
           if(await options.accessToken()!=='fixture-token')throw Error('Unexpected account token');
           fixtureWrites.push(name);
+          if(window.fixtureDelayNext===name){window.fixtureDelayNext=null;await new Promise(resolve=>{window.fixtureReleaseWrite=()=>{window.fixtureReleaseWrite=null;resolve();};});}
           if(name==='akatsuki_contract_request_change'){
             if(window.fixtureAccessMissing)return {error:{code:'PGRST202'}};
             const {p_action:action,p_request_id:request_id,p_expected_revision:revision,p_payload:payload}=args;
@@ -103,6 +104,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
           const rows=data[kind==='app'?'akatsuki_contract_apps':'akatsuki_contract_services'];
           const duplicate=rows.some(row=>row[keyField]===m[keyField]);
           if(!duplicate)rows.push({...m,user_id:owner,lifecycle:'proposed'});
+          if(window.fixtureLoseRegistrationAck){window.fixtureLoseRegistrationAck=false;return {data:null,error:{message:'response lost'}};}
           return {data:{kind,key:m[keyField],status:duplicate?'already_registered':'created'}};
         }};
       }};
@@ -450,6 +452,84 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await blocked.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
     await fits('Integrated request history 320');
     assert.equal(await page.evaluate(()=>fixtureWrites.length),29);
+    // R2A: protect an unsaved editor, then a delayed registration and its acknowledgement.
+    await tabs.getByRole('button',{name:'Applications',exact:true}).click();
+    await page.getByRole('button',{name:'Register application',exact:true}).click();
+    await key.fill('protected-app');await name.fill('Protected App');
+    const protection=page.getByRole('region',{name:'Registry editor protection'});
+    const refreshRegistry=page.getByRole('button',{name:'Refresh registry',exact:true});
+    await protection.getByText(/Finish or cancel the current editor/).waitFor();
+    for(const label of ['Services','Contract library','Manage versions','Access requests'])assert.equal(await tabs.getByRole('button',{name:label,exact:true}).isDisabled(),true);
+    assert.equal(await refreshRegistry.isDisabled(),true);
+    await choose('Today');await heading('Contracts').waitFor();
+    assert.equal(await key.inputValue(),'protected-app');
+    // Simulate the browser connectivity events without interrupting the synthetic transport.
+    await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false});window.dispatchEvent(new Event('offline'));});
+    await protection.getByText(/Offline. Your current editor is retained/).waitFor();
+    assert.equal(await form.count(),0);
+    await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true});window.dispatchEvent(new Event('online'));});
+    await form.waitFor();assert.equal(await key.inputValue(),'protected-app');assert.equal(await name.inputValue(),'Protected App');
+    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_register');
+    await submit.click();await page.waitForFunction(()=>typeof window.fixtureReleaseWrite==='function');
+    await protection.getByText(/A registry action is in progress/).waitFor();
+    assert.equal(await form.getByRole('button',{name:'Cancel registration'}).isDisabled(),true);
+    assert.equal(await refreshRegistry.isDisabled(),true);assert.equal(await tabs.getByRole('button',{name:'Manage versions',exact:true}).isDisabled(),true);
+    await choose('Hub');await heading('Contracts').waitFor();
+    await page.evaluate(()=>window.fixtureReleaseWrite());
+    await heading('Protected App').waitFor();
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');await successor.getByText(/deprecated · Revision 3/).waitFor();
+    await manager.getByRole('button',{name:'New contract version'}).click();
+    await editor.getByLabel('Contract key',{exact:true}).fill('guarded-contract');
+    await spec.fill('{"resources":["guarded"]}');
+    assert.equal(await manager.getByLabel('Manage service').isDisabled(),true);
+    assert.equal(await refreshRegistry.isDisabled(),true);
+    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_version_change');
+    await editor.getByRole('button',{name:'Create draft',exact:true}).click();
+    await page.waitForFunction(()=>typeof window.fixtureReleaseWrite==='function');
+    assert.equal(await editor.getByRole('button',{name:'Cancel version action'}).isDisabled(),true);
+    await page.evaluate(()=>window.fixtureReleaseWrite());
+    const guarded=manager.getByRole('article').filter({has:heading('guarded-contract · v1.0.0')});
+    await guarded.getByText(/Unreviewed draft · Revision 0/).waitFor();
+    await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
+    await access.getByRole('button',{name:'New access request'}).click();
+    await combos.nth(0).selectOption('protected-app');await combos.nth(1).selectOption('fixture-service');
+    await combos.nth(2).selectOption('fixture-contract@1.0.0');await scopes.fill('content.read');await purpose.fill('Guarded request');
+    assert.equal(await tabs.getByRole('button',{name:'Services',exact:true}).isDisabled(),true);
+    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_request_change');
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();await page.waitForFunction(()=>typeof window.fixtureReleaseWrite==='function');
+    assert.equal(await requestForm.getByRole('button',{name:'Cancel request action'}).isDisabled(),true);
+    assert.equal(await access.getByRole('button',{name:'Refresh requests'}).isDisabled(),true);
+    await choose('Today');await heading('Contracts').waitFor();
+    await page.evaluate(()=>window.fixtureReleaseWrite());
+    await access.getByRole('article').filter({hasText:'Guarded request'}).getByText('Status: requested · Revision 0',{exact:true}).waitFor();
+    // The fixture commits the next registration but loses its acknowledgement.
+    // The UI must retain input and refuse a second submission until the user
+    // explicitly cancels and the same directory is reread.
+    await tabs.getByRole('button',{name:'Applications',exact:true}).click();
+    await page.getByRole('button',{name:'Register application',exact:true}).click();
+    await key.fill('lost-ack-app');await name.fill('Lost Ack App');
+    await page.evaluate(()=>window.fixtureLoseRegistrationAck=true);
+    await submit.click();await page.getByText(/Registration was not confirmed/).waitFor();
+    await protection.getByText(/The saved result must be checked/).waitFor();
+    assert.equal(await key.inputValue(),'lost-ack-app');assert.equal(await submit.isDisabled(),true);
+    const countBeforeReconcile=await page.evaluate(()=>fixtureWrites.length);
+    await form.getByRole('button',{name:'Cancel registration'}).click();
+    await heading('Lost Ack App').waitFor();
+    await page.getByText(/Previous write was not confirmed/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),countBeforeReconcile);
+    assert.equal(countBeforeReconcile,33);
+    await tabs.getByRole('button',{name:'Services',exact:true}).click();
+    await page.getByRole('button',{name:'Register service',exact:true}).click();
+    await key.fill('cancel-offline');
+    await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false});window.dispatchEvent(new Event('offline'));});
+    await protection.getByRole('button',{name:'Cancel current editor'}).click();
+    await protection.waitFor({state:'hidden'});
+    await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true});window.dispatchEvent(new Event('online'));});
+    await heading('New Service').waitFor();
+    assert.equal(await form.count(),0);assert.equal(await page.evaluate(()=>fixtureWrites.length),33);
+    await fits('R2A editor protection 320');
+    console.log('PASS R2A real runtime: one active editor, pending registration/version/request locks, offline draft recovery and cancellation, lost acknowledgement reconciliation');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');

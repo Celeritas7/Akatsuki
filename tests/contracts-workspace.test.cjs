@@ -50,9 +50,9 @@ test('directory and library filters do not mutate records or invent capabilities
   assert.match(view.versionRows([{...version('language'),specification:{x:'a'.repeat(65000)}}],'')[0].specificationLabel,/Preview truncated/);
 });
 const html=fs.readFileSync('index.html','utf8'),script=html.match(/<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/)[1];
-function logic(adapterOverride,extraWindow={}) {
+function logic(adapterOverride,extraWindow={},connectivity={onLine:true}) {
   const window={AkatsukiContractRegistry:Registry,AkatsukiContractsView:{...view,adapter:()=>adapterOverride},...extraWindow};
-  const Component=new vm.Script(script+'\nComponent').runInNewContext({DCLogic:class{setState(p,cb){this.state={...this.state,...(typeof p==='function'?p(this.state):p)};if(cb)cb()}},window,navigator:{onLine:true},clearTimeout,setTimeout});
+  const Component=new vm.Script(script+'\nComponent').runInNewContext({DCLogic:class{setState(p,cb){this.state={...this.state,...(typeof p==='function'?p(this.state):p)};if(cb)cb()}forceUpdate(){}},window,navigator:connectivity,clearTimeout,setTimeout});
   const c=new Component();c.sb={};c.state.session={user:{id:owner}};c._contractsOwner=owner;return c;
 }
 test('dedicated workspace and legacy hub remain independent',()=>{
@@ -118,12 +118,13 @@ test('A2A uses the existing RPC, validates acknowledgement, preserves duplicates
   result={error:{code:'22023'}};
   assert.match((await a.register(client,'app',metadata,owner)).message,/rejected/);
 });
-function registrationLogic(adapter,extraWindow={}) {
-  const c=logic(adapter,extraWindow);c._accountOwner=owner;c.state.session={user:{id:owner},access_token:'token-a'};
+function registrationLogic(adapter,extraWindow={},connectivity={onLine:true}) {
+  const c=logic(adapter,extraWindow,connectivity);c._accountOwner=owner;c.state.session={user:{id:owner},access_token:'token-a'};
   Object.assign(c.state,{view:'contracts',contractsDataOwner:owner,contractsStatus:'ready'});
   return c;
 }
 function beginRegistration(c,kind='app') {
+  c.state.contractsTab=kind==='app'?'apps':'services';
   c.openRegistration(kind,c.accountTicket(),c._registrationEpoch);
   const ticket=c.accountTicket(),epoch=c._registrationEpoch;
   c.editRegistration('key','app-1',ticket,epoch);
@@ -148,7 +149,7 @@ test('A2A pins original token, locks double submissions, refreshes after duplica
   assert.match(c.state.registrationMessage,/unchanged/);
   c.editRegistration('key','stale',ticket,epoch);assert.equal(c.state.registrationDraft,null);
 });
-test('A2A stale account and view responses cannot show feedback or refresh another account',async()=>{
+test('A2A account replacement prevents stale write feedback; navigation during a write is blocked',async()=>{
   for(const switchAccount of [false,true]){
     let resolve,refreshes=0;
     const c=registrationLogic({register:()=>new Promise(r=>resolve=r),load:async()=>{refreshes++;return {status:'ready',apps:[],services:[]}}});
@@ -158,9 +159,14 @@ test('A2A stale account and view responses cannot show feedback or refresh anoth
       c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
       c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
       clearTimeout(c._contractsQueued);
-    }else c.selectView('hub');
-    resolve({status:'created',message:'old secret'});await pending;
-    assert.equal(c.state.registrationDraft,null);assert.equal(c.state.registrationMessage,'');assert.equal(refreshes,0);
+    }else{
+      c.selectView('hub');assert.equal(c.state.view,'contracts');assert.equal(c.state.registrationDraft.key,'app-1');
+      c.setContractTab('manage');assert.equal(c.state.contractsTab,'apps');
+    }
+    resolve({status:'created',message:'old secret'});await pending;await new Promise(r=>setImmediate(r));
+    assert.equal(c.state.registrationDraft,null);
+    if(switchAccount){assert.equal(c.state.registrationMessage,'');assert.equal(refreshes,0);}
+    else{assert.equal(c.state.registrationMessage,'old secret');assert.equal(refreshes,1);c.selectView('hub');assert.equal(c.state.view,'hub');assert.equal(c.state.registrationMessage,'');}
     c.openRegistration('app',ticket,epoch);assert.equal(c.state.registrationDraft,null);
   }
 });
@@ -174,7 +180,7 @@ test('A2A invalid draft, rejected RPC and directory limit fail clearly without l
   c.editRegistration('key','svc-1',ticket,epoch);await c.submitRegistration(ticket,epoch);
   assert.equal(calls,1);assert.equal(c.state.registrationBusy,false);assert.equal(c.state.registrationDraft.key,'svc-1');
   assert.match(c.state.registrationMessage,/unavailable/);
-  c.cancelRegistration(ticket,epoch);c.state.contractApps=Array.from({length:250},(_,i)=>app('key-'+i));
+  c.cancelRegistration(ticket,epoch);c.state.contractsTab='apps';c.state.contractApps=Array.from({length:250},(_,i)=>app('key-'+i));
   c.openRegistration('app',c.accountTicket(),c._registrationEpoch);assert.equal(c.state.registrationDraft,null);assert.match(c.state.registrationMessage,/250-record/);
 });
 
@@ -226,8 +232,8 @@ test('A2B narrow lifecycle RPC validates acknowledgement and reports stale, dupl
     result={error:{code}};assert.match((await a.changeVersion(c,change,owner)).message,pattern);
   }
 });
-function manageLogic(adapter,extraWindow={}){
-  const c=registrationLogic(adapter,extraWindow);
+function manageLogic(adapter,extraWindow={},connectivity={onLine:true}){
+  const c=registrationLogic(adapter,extraWindow,connectivity);
   c.state.contractServices=[service('one'),service('two')];c.state.contractsTab='manage';
   c.state.managedService='one';c.state.managedStatus='ready';c.state.managedRows=[managed('sample-v1')];
   return c;
@@ -311,8 +317,8 @@ test('A2C calls only the narrow request RPC and verifies acknowledgement',async(
     response={error:{code}};assert.match((await a.changeRequest(client,change,owner)).message,pattern);
   }
 });
-function accessLogic(adapter,extraWindow={}){
-  const c=registrationLogic(adapter,extraWindow);
+function accessLogic(adapter,extraWindow={},connectivity={onLine:true}){
+  const c=registrationLogic(adapter,extraWindow,connectivity);
   c.state.contractApps=[app('app-1')];c.state.contractServices=[service('one'),service('two')];c.state.contractsTab='requests';
   c.state.accessStatus='ready';c.state.accessRows=[requestRow()];c.newRequestId=()=>requestId;
   return c;
@@ -355,4 +361,69 @@ test('A2C pins submission token, prevents double-clicks, preserves failed notes 
   const second=c.submitAccess(ticket,epoch);await new Promise(r=>setImmediate(r));resolve({status:'ready',message:'Owner review recorded'});await second;
   assert.equal(c.state.accessEditor,null);assert.equal(c.state.accessRows[0].revision,1);assert.match(c.state.accessMessage,/Owner review/);
   c.editAccess('note','stale',ticket,epoch);assert.equal(c.state.accessEditor,null);
+});
+
+// R2A: controller-level acceptance for all three workspace editors.
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+test('R2A one active registration editor blocks tabs, refresh, navigation and competing stale actions',async()=>{
+  let reads=0;
+  const c=registrationLogic({load:async()=>{reads++;return {status:'ready',apps:[app('app-1')],services:[service('one')]}}});
+  c.state.contractServices=[service('one')];
+  const [ticket,epoch]=beginRegistration(c);const draft=c.state.registrationDraft;
+  c.setContractTab('services');c.setContractTab('manage');c.setContractTab('requests');c.selectView('hub');
+  await c.selectContractService('one');await c.loadContracts();
+  c.openRegistration('service',ticket,epoch);c.openVersion('create',null,ticket,c._manageEpoch);c.openAccess('submit',null,ticket,c._accessEpoch);
+  assert.equal(c.state.view,'contracts');assert.equal(c.state.contractsTab,'apps');assert.equal(c.state.registrationDraft,draft);
+  assert.equal(c.state.managedEditor,null);assert.equal(c.state.accessEditor,null);assert.equal(reads,0);
+  c.cancelRegistration(ticket,epoch);assert.equal(c.state.registrationDraft,null);
+  c.setContractTab('services');assert.equal(c.state.contractsTab,'services');
+  c.openRegistration('app',c.accountTicket(),c._registrationEpoch);assert.equal(c.state.registrationDraft,null);
+  c.openRegistration('service',c.accountTicket(),c._registrationEpoch);assert.equal(c.state.registrationKind,'service');
+});
+test('R2A a pending lifecycle write cannot be cancelled, refreshed or moved; acknowledgement reloads selected service',async()=>{
+  let resolve,loads=0,managedReads=0;
+  const c=manageLogic({changeVersion:()=>new Promise(r=>resolve=r),load:async()=>{loads++;return {status:'ready',apps:[],services:[service('one'),service('two')]}},managedContracts:async(_client,key)=>{managedReads++;assert.equal(key,'one');return {status:'ready',contracts:[managed('sample-v1',{revision:1})]}}});
+  c.registrationClient=()=>({});c.openVersion('save',c.state.managedRows[0],c.accountTicket(),c._manageEpoch);
+  const ticket=c.accountTicket(),epoch=c._manageEpoch;c.editVersion('spec','{"resources":["protected"]}',ticket,epoch);
+  const editor=c.state.managedEditor;const write=c.submitVersion(ticket,epoch);
+  c.cancelVersion(ticket,epoch);c.cancelActiveRegistryEditor();c.setContractTab('requests');c.selectView('today');
+  await c.loadContracts();await c.selectManagedService('two',ticket,epoch);await c.selectContractService('two');
+  assert.equal(c.state.managedEditor,editor);assert.equal(c.state.managedService,'one');assert.equal(c.state.contractsTab,'manage');assert.equal(c.state.view,'contracts');
+  assert.equal(loads,0);assert.equal(managedReads,0);assert.equal(c.registryPending(),true);
+  resolve({status:'ready',message:'Draft saved'});await write;await tick();
+  assert.equal(c.state.managedEditor,null);assert.equal(c.registryPending(),false);assert.equal(c.state.managedRows[0].revision,1);assert.equal(managedReads,1);
+  c.setContractTab('services');assert.equal(c.state.contractsTab,'services');
+});
+test('R2A ambiguous request acknowledgement retains notes, prevents retry and reconciles on explicit cancellation',async()=>{
+  let writes=0,loads=0,requests=0;
+  const saved=requestRow({status:'reviewed',revision:1,reviewed_by:owner});
+  const c=accessLogic({changeRequest:async()=>{writes++;return view.requestFailure(new Error('connection dropped'))},load:async()=>{loads++;return {status:'ready',apps:[app('app-1')],services:[service('one')]}},requests:async()=>{requests++;return {status:'ready',requests:[saved]}}});
+  c.registrationClient=()=>({});c.openAccess('review',c.state.accessRows[0],c.accountTicket(),c._accessEpoch);
+  const ticket=c.accountTicket(),epoch=c._accessEpoch;c.editAccess('note','preserve review',ticket,epoch);
+  await c.submitAccess(ticket,epoch);assert.equal(c.state.accessEditor.note,'preserve review');assert.equal(c._registryReconcile,'request');
+  await c.submitAccess(ticket,epoch);await c.loadContracts();await c.loadAccess(ticket,epoch);c.setContractTab('manage');
+  assert.equal(writes,1);assert.equal(loads,0);assert.equal(requests,0);assert.equal(c.state.contractsTab,'requests');
+  c.cancelAccess(ticket,epoch);await tick();
+  assert.equal(c.state.accessEditor,null);assert.equal(c._registryReconcile,null);assert.equal(loads,1);assert.equal(requests,1);
+  assert.equal(c.state.accessRows[0].revision,1);assert.match(c.state.registryActionNotice,/not confirmed/);
+  await c.submitAccess(ticket,epoch);assert.equal(writes,1);
+});
+test('R2A connectivity changes keep drafts and settle offline acknowledgements without losing the service selection',async()=>{
+  const connection={onLine:true};let loads=0,reads=0,resolve;
+  const c=manageLogic({changeVersion:()=>new Promise(r=>resolve=r),load:async()=>{loads++;return {status:'ready',apps:[],services:[service('one'),service('two')]}},managedContracts:async(_client,key)=>{reads++;assert.equal(key,'one');return {status:'ready',contracts:[managed('sample-v1',{revision:1})]}}},{},connection);
+  c.registrationClient=()=>({});c.openVersion('save',c.state.managedRows[0],c.accountTicket(),c._manageEpoch);
+  const ticket=c.accountTicket(),epoch=c._manageEpoch;c.editVersion('spec','{"resources":["offline"]}',ticket,epoch);
+  connection.onLine=false;c.registryConnectivityChanged();assert.equal(c.state.managedEditor.spec,'{"resources":["offline"]}');assert.equal(loads,0);
+  await c.submitVersion(ticket,epoch);assert.equal(resolve,undefined);
+  connection.onLine=true;c.registryConnectivityChanged();assert.equal(loads,0);assert.equal(c.state.managedEditor.spec,'{"resources":["offline"]}');
+  const write=c.submitVersion(ticket,epoch);connection.onLine=false;c.registryConnectivityChanged();
+  resolve({status:'ready',message:'Draft saved'});await write;await tick();
+  assert.equal(c.state.managedEditor,null);assert.equal(c.state.managedService,'one');assert.equal(c.state.contractsStatus,'unavailable');assert.equal(c.registryPending(),false);assert.match(c.state.registryActionNotice,/Draft saved/);assert.equal(loads,0);
+  connection.onLine=true;c.registryConnectivityChanged();await tick();assert.equal(loads,1);assert.equal(reads,1);assert.equal(c.state.managedService,'one');assert.equal(c.state.managedRows[0].revision,1);
+});
+test('R2A ambiguous and stale RPC failures require reconciliation but definite validation errors remain editable',()=>{
+  for(const failure of [view.registrationFailure,view.lifecycleFailure,view.requestFailure]){
+    assert.equal(failure(new Error('network')).reconcile,true);assert.equal(failure({code:'PGRST202'}).reconcile,undefined);
+  }
+  for(const failure of [view.lifecycleFailure,view.requestFailure]){assert.equal(failure({code:'40001'}).reconcile,true);assert.equal(failure({code:'23505'}).reconcile,true);}
 });

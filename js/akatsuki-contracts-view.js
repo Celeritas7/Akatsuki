@@ -53,7 +53,7 @@
       return {status:'error',message:'Registration access denied. Check your signed-in session and permissions.'};
     if (['22023','23514','22001'].includes(code))
       return {status:'error',message:'Registration metadata was rejected. Check the key, name, URLs and declared identity realms.'};
-    return {status:'error',message:'Registration was not confirmed. Refresh the directory before retrying; the same key cannot overwrite an existing entry.'};
+    return {status:'error',reconcile:true,message:'Registration was not confirmed. Refresh the directory before retrying; the same key cannot overwrite an existing entry.'};
   }
   const versionKey=/^[a-z0-9][a-z0-9_-]{1,63}$/;
   const versionNumber=/^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
@@ -81,13 +81,13 @@
       return {status:'unavailable',message:'Contract lifecycle is not deployed in this database yet. Published discovery remains separate.'};
     if (['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
       return {status:'error',message:'Contract lifecycle access denied. Check your session and permissions.'};
-    if (code==='23505') return {status:'error',message:'This version already exists. No existing version was overwritten.'};
-    if (code==='40001') return {status:'error',message:'The saved version changed. Cancel and refresh versions before retrying.'};
+    if (code==='23505') return {status:'error',reconcile:true,message:'This version already exists. No existing version was overwritten.'};
+    if (code==='40001') return {status:'error',reconcile:true,message:'The saved version changed. Cancel and refresh versions before retrying.'};
     if (code==='55000') return {status:'error',message:'Lifecycle transition rejected. Refresh and check the saved review and version state.'};
     if (code==='22023') return {status:'error',message:'Version or specification rejected. Check the numeric version and JSON object size.'};
     if (code==='54000'||code==='AK_INCOMPLETE') return {status:'error',message:'Complete version directory unavailable (250-version limit per service).'};
     if (code==='AK_SCOPE') return {status:'error',message:'Version results could not be verified for this account and service.'};
-    return {status:'error',message:'Lifecycle action was not confirmed. Refresh versions to check the saved state before retrying.'};
+    return {status:'error',reconcile:true,message:'Lifecycle action was not confirmed. Refresh versions to check the saved state before retrying.'};
   }
   function allowedVersionAction(action,row,retired=false) {
     if (!row || !versionKey.test(row.contract_key) || !versionNumber.test(row.version)) return false;
@@ -128,13 +128,13 @@
       return {status:'unavailable',message:'Access request workflow is not deployed in this database yet. Other registry sections remain separate.'};
     if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
       return {status:'error',message:'Request access denied. Check your session and owned application/service/version.'};
-    if(code==='23505')return {status:'error',message:'This request ID or unresolved application/version request already exists. Refresh requests; no record was replaced.'};
-    if(code==='40001')return {status:'error',message:'The saved request changed. Cancel and refresh requests before retrying.'};
+    if(code==='23505')return {status:'error',reconcile:true,message:'This request ID or unresolved application/version request already exists. Refresh requests; no record was replaced.'};
+    if(code==='40001')return {status:'error',reconcile:true,message:'The saved request changed. Cancel and refresh requests before retrying.'};
     if(code==='55000')return {status:'error',message:'Request transition rejected. Check the saved review and published, non-retired target. A deprecated target can still be rejected.'};
     if(code==='22023'||code==='22P02')return {status:'error',message:'Request metadata rejected. Check the selected version, scope labels and note.'};
     if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete request or version directory unavailable (250-record limit).'};
     if(code==='AK_SCOPE')return {status:'error',message:'Request results could not be verified for this account.'};
-    return {status:'error',message:'Request action was not confirmed. Refresh requests to reconcile the saved state before retrying.'};
+    return {status:'error',reconcile:true,message:'Request action was not confirmed. Refresh requests to reconcile the saved state before retrying.'};
   }
   const allowedRequestAction=(action,row)=>!!row&&(
     (action==='review'&&row.status==='requested'&&row.revision===0)||
