@@ -823,7 +823,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                       </label>
                       <p class="aka-contract-note" role="status" style="margin:0">{{ accessTargetStatusText }}</p>
                       <label><span class="aka-contract-note">Requested scope labels (one per line)</span><textarea class="aka-contract-field" rows="4" value="{{ accessEditor.scopes }}" onChange="{{ editAccessScopes }}" disabled="{{ accessBusy }}" placeholder="content.read"></textarea></label>
-                      <label><span class="aka-contract-note">Purpose (required)</span><textarea class="aka-contract-field" rows="3" maxlength="1000" value="{{ accessEditor.purpose }}" onChange="{{ editAccessPurpose }}" disabled="{{ accessBusy }}"></textarea></label>
+                      <label><span class="aka-contract-note">Purpose (required)</span><textarea class="aka-contract-field" rows="3" value="{{ accessEditor.purpose }}" onChange="{{ editAccessPurpose }}" disabled="{{ accessBusy }}"></textarea><small class="aka-contract-note">1–1000 characters after trimming whitespace.</small></label>
                     </sc-if>
                     <sc-if value="{{ accessIsDecision }}">
                       <p>{{ accessEditor.summary }}</p>
@@ -831,7 +831,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                       <p>Purpose: {{ accessEditor.purpose }}</p>
                       <p>Previous owner review: {{ accessEditor.review }}</p>
                       <p>{{ accessConfirmationText }}</p>
-                      <label><span class="aka-contract-note">Review or decision note (required)</span><textarea class="aka-contract-field" rows="3" maxlength="1000" value="{{ accessEditor.note }}" onChange="{{ editAccessNote }}" disabled="{{ accessBusy }}"></textarea></label>
+                      <label><span class="aka-contract-note">Review or decision note (required)</span><textarea class="aka-contract-field" rows="3" value="{{ accessEditor.note }}" onChange="{{ editAccessNote }}" disabled="{{ accessBusy }}"></textarea><small class="aka-contract-note">1–1000 characters after trimming whitespace.</small></label>
                     </sc-if>
                     <div style="display:flex;flex-wrap:wrap;gap:8px">
                       <button type="button" class="aka-action primary" onClick="{{ submitAccess }}" disabled="{{ registrySubmitBlocked }}">{{ accessSubmitLabel }}</button>
