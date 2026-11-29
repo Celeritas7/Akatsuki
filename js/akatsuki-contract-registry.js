@@ -48,6 +48,22 @@
       registerService: metadata => register('service',metadata),
       listApps: () => query('akatsuki_contract_apps',q => q.order('app_key')),
       listServices: () => query('akatsuki_contract_services',q => q.order('service_key')),
+      // Dependency declarations never grant access. Only the owner can write via RPC.
+      listDependencies: serviceKey => {
+        if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
+        return query('akatsuki_contract_dependencies',q=>q.eq('service_key',serviceKey).order('contract_key').order('app_key'),
+          row=>row.service_key===serviceKey&&typeof row.app_key==='string'&&typeof row.contract_key==='string'&&
+            Number.isInteger(row.revision)&&row.revision>=0&&typeof row.active==='boolean',
+          'user_id,app_key,service_key,contract_key,min_version,max_version,required_operations,optional_operations,auth_mode,importance,offline_fallback,active,revision,created_at,updated_at');
+      },
+      changeDependency: async change => {
+        if(!owner)throw new Error('Owner required');
+        const {data,error}=await client.rpc('akatsuki_contract_dependency_change',{
+          p_action:change.action,p_expected_revision:change.expected_revision,p_metadata:change.metadata
+        });
+        if(error)throw error;
+        return data;
+      },
       // Access request records are metadata only. They never authorize service calls.
       listRequests: () => {
         if (!owner) throw new Error('Owner required');

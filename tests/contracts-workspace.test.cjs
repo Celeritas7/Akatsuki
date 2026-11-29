@@ -494,3 +494,90 @@ test('R2B editor/review/publication use stored exact text; oversized legacy draf
   assert.equal(view.allowedVersionAction('publish',{...huge,reviewed_at:'2026-11-29T00:00:00Z',reviewed_sha256:'b'.repeat(64)}),false);
   assert.equal(view.allowedVersionAction('review',managed('precise',{specification_text:undefined})),false);
 });
+
+const depTable='akatsuki_contract_dependencies';
+const depRow=(overrides={})=>({user_id:owner,app_key:'app-1',service_key:'one',contract_key:'lex',min_version:'1.0.0',max_version:'2.0.0',
+  required_operations:['content.read'],optional_operations:['progress.read_own'],auth_mode:'user-jwt',importance:'required',offline_fallback:true,active:true,revision:0,...overrides});
+const candidate=(v,ops=['content.read','progress.read_own'],modes=['user-jwt'],overrides={})=>({...version('one'),version:v,specification_sha256:'a'.repeat(64),specification_text:JSON.stringify({operations:ops,auth_modes:modes}),...overrides});
+test('A3A explicit dependency declaration validates identity, numeric range, distinct operations and options',()=>{
+  const dep=depRow();
+  const e=view.dependencyEditor(dep,'one'),change=view.dependencyChange(e);
+  assert.equal(change.expected_revision,0);
+  assert.deepEqual(change.metadata,Object.fromEntries(Object.entries(dep).filter(([k])=>!['user_id','revision'].includes(k))));
+  assert.equal(view.compareVersions('1.10.0','1.2.0'),1);
+  for(const change of [{min_version:'01.0.0'},{min_version:'2.0.0'},{min_version:'1.10.0',max_version:'1.2.0'},{auth_mode:'*'},
+    {required_operations:''},{required_operations:'content.*'},{optional_operations:'content.read'},{required_operations:'content.read\ncontent.read'},
+    {offline_fallback:'yes'},{importance:'admin'},{app_key:'A'}])assert.throws(()=>view.dependencyChange({...e,...change}));
+  const allowed=view.dependencyChange({...e,user_id:'other',grant:true});
+  assert(!Object.hasOwn(allowed.metadata,'user_id'));assert(!Object.hasOwn(allowed.metadata,'grant'));
+});
+test('A3A evaluates compatible, degraded, incompatible, unknown and inactive without claiming access',()=>{
+  const d=depRow(),a=app('app-1'),s=service('one'),assess=(v,complete=true,dep=d)=>view.dependencyAssessment(dep,v,complete,a,s);
+  const full=candidate('1.2.0'),degraded=candidate('1.10.0',['content.read']),out=candidate('2.0.0');
+  const unknown=candidate('1.9.0',undefined,undefined,{specification_text:'{"resources":["words"]}'});
+  assert.equal(assess([full,degraded,out]).status,'compatible');assert.equal(assess([full,degraded,out]).candidate,'1.2.0');
+  assert.equal(assess([candidate('1.2.0'),candidate('1.10.0')]).candidate,'1.10.0');
+  assert.equal(assess([degraded,out]).status,'degraded');assert.equal(assess([degraded,out]).candidate,'1.10.0');
+  assert.equal(assess([out]).status,'incompatible');
+  assert.equal(assess([candidate('1.0.0',['progress.read_own'])]).status,'incompatible');
+  assert.equal(assess([candidate('1.0.0',['content.read'],['public'])]).status,'incompatible');
+  assert.equal(assess([unknown,out]).status,'unknown');
+  assert.equal(assess([full],false).status,'unknown');
+  assert.equal(assess([]).status,'unknown');
+  assert.equal(assess([{...full,lifecycle:'deprecated'}]).status,'incompatible');
+  assert.equal(assess([{...full,specification_sha256:null}]).status,'unknown');
+  assert.equal(assess([{...full,specification_text:'{"operations":["content.read",3],"auth_modes":["user-jwt"]}'}]).status,'unknown');
+  assert.equal(assess([full],true,{...d,active:false}).status,'inactive');
+  assert.equal(view.dependencyAssessment(d,[full],true,{...a,lifecycle:'retired'},s).status,'incompatible');
+  const impact=view.dependencyImpact([d,depRow({app_key:'app-2',auth_mode:'public'}),depRow({app_key:'app-3',active:false})],
+    [full],'lex@1.2.0',true,[a,app('app-2'),app('app-3')],s);
+  assert.deepEqual(impact.map(x=>[x.app_key,x.status]),[['app-1','compatible'],['app-2','incompatible']]);
+  assert.deepEqual(view.dependencyImpact([d],[full],'lex@1.2.0',false,[a],s),[]);
+});
+test('A3A dependency reads are owner/service scoped; incomplete evidence remains unknown; exact acknowledgements required',async()=>{
+  const row=depRow(),v=candidate('1.0.0');
+  const c=fixture({[depTable]:{data:[row],count:1},[exactVersions]:{data:[v],count:1}});
+  const out=await view.adapter(Registry).dependencies(c,'one',owner);
+  assert.equal(out.status,'ready');assert.equal(out.complete,true);
+  assert(c.calls.some(x=>x[0]===depTable&&x[1]==='eq'&&x[2]==='user_id'&&x[3]===owner));
+  assert(c.calls.some(x=>x[0]===depTable&&x[1]==='eq'&&x[2]==='service_key'&&x[3]==='one'));
+  for(const bad of [depRow({user_id:'owner-b'}),depRow({service_key:'two'}),depRow({required_operations:[123]})]){
+    assert.equal((await view.adapter(Registry).dependencies(fixture({[depTable]:{data:[bad],count:1}}),'one',owner)).status,'error');
+  }
+  assert.equal((await view.adapter(Registry).dependencies(fixture({[depTable]:{data:[row],count:251}}),'one',owner)).status,'error');
+  const partial=await view.adapter(Registry).dependencies(fixture({[depTable]:{data:[row],count:1},[exactVersions]:{error:{code:'PGRST205'}}}),'one',owner);
+  assert.equal(partial.status,'ready');assert.equal(partial.complete,false);assert.equal(partial.dependencies.length,1);
+  const change=view.dependencyChange(view.dependencyEditor(row,'one')),calls=[];
+  let response={data:{action:'save',revision:1,app_key:'app-1',service_key:'one',contract_key:'lex'}};
+  const client={from(){throw Error('No table writes')},rpc:async(name,args)=>{calls.push([name,args]);return response}};
+  const adapter=view.adapter(Registry);
+  assert.equal((await adapter.changeDependency(client,change,owner)).status,'ready');
+  assert.deepEqual(calls[0],['akatsuki_contract_dependency_change',{p_action:'save',p_expected_revision:0,p_metadata:change.metadata}]);
+  response={data:{...response.data,contract_key:'other'}};assert.equal((await adapter.changeDependency(client,change,owner)).reconcile,true);
+});
+test('A3A editor shares R2A lock and stale account acknowledgements cannot repopulate it',async()=>{
+  let resolve,reads=0;
+  const c=registrationLogic({changeDependency:()=>new Promise(r=>resolve=r),dependencies:async()=>{reads++;return {status:'ready',dependencies:[depRow()],versions:[],complete:true}}});
+  c.registrationClient=()=>({});
+  Object.assign(c.state,{contractsTab:'dependencies',contractApps:[app('app-1')],contractServices:[service('one'),service('two')],
+    dependencyService:'one',dependencyStatus:'ready',dependencyRows:[depRow()]});
+  c.openDependency(c.state.dependencyRows[0],c.accountTicket(),c._dependencyEpoch);
+  const ticket=c.accountTicket(),epoch=c._dependencyEpoch;
+  c.editDependency('min_version','1.2.0',ticket,epoch);
+  c.setContractTab('requests');await c.selectDependencyService('two',ticket,epoch);
+  assert.equal(c.state.contractsTab,'dependencies');assert.equal(c.state.dependencyService,'one');assert.equal(c.state.dependencyEditor.min_version,'1.2.0');
+  const write=c.submitDependency(ticket,epoch);
+  c.cancelActiveRegistryEditor();assert.equal(c.registryPending(),true);
+  c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+  c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
+  clearTimeout(c._contractsQueued);resolve({status:'ready',message:'stale'});await write;
+  assert.equal(c.state.dependencyEditor,null);assert.equal(c.state.dependencyRows.length,0);assert.equal(c.state.dependencyMessage,'');assert.equal(reads,0);
+});
+test('A3A approval preflight distinguishes published, deprecated and missing evidence without writing',async()=>{
+  const saved=requestRow();
+  const client=fixture({[versions]:{data:[version('one','published')],count:1}});
+  const a=view.adapter(Registry);
+  assert.equal((await a.approvalTarget(client,saved,owner)).status,'eligible');
+  assert.equal((await a.approvalTarget(fixture({[versions]:{data:[version('one','deprecated')],count:1}}),saved,owner)).status,'ineligible');
+  assert.equal((await a.approvalTarget(fixture({[versions]:{error:{code:'42501'}}}),saved,owner)).status,'unknown');
+});
