@@ -61,6 +61,14 @@ const path = require('node:path');
   const create=await page.evaluate(()=>calls.find(c=>c.name==='akatsuki_broadcast_create'));
   assert.equal(create.args.p_category,'expenses');assert.equal(create.args.p_repeat_days,14);
   assert(create.args.p_request_id);assert(create.args.p_timezone);
+  // UI-2: use the actual new entry point, not a separate scheduling engine.
+  const beforeNew=await page.evaluate(()=>calls.filter(c=>c.name==='akatsuki_broadcast_create').length);
+  await page.evaluate(()=>panel.openNew());
+  await page.getByText('Folder · General',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Add task',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Repeat',{exact:true}).inputValue(),'0');
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.name==='akatsuki_broadcast_create').length),beforeNew);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   assert.deepEqual(errors,[]);
   console.log('PASS mobile grouped display, independent completion, failed-save retention, scheduling, skip, legacy rows, custom recurrence creation');
   await browser.close();

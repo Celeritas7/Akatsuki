@@ -35,6 +35,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   <script src="js/akatsuki-broadcast-panel.js"></script>
   <script src="js/akatsuki-contract-registry.js"></script>
   <script src="js/akatsuki-contracts-view.js"></script>
+  <script src="js/akatsuki-today.js"></script>
   <title>Akatsuki</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -43,6 +44,20 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     a { color: #f97316; text-decoration: none; } a:hover { color: #fb923c; }
     input, select, textarea { font-family: 'Outfit', system-ui, sans-serif; }
     input:focus, select:focus, textarea:focus { outline: 2px solid #f97316; outline-offset: 0; }
+    /* UI-2: use the existing palette; keep the original page components. */
+    .aka-nav-btn,.aka-action { font:inherit; color:var(--text-primary); background:var(--bg-secondary); border:1px solid var(--border-color); border-radius:12px; min-height:44px; padding:10px 12px; cursor:pointer; text-align:left; box-sizing:border-box; }
+    .aka-nav-btn[aria-current="page"],.aka-nav-btn[aria-pressed="true"] { color:#fdba74; background:rgba(249,115,22,.13); border-color:rgba(249,115,22,.55); }
+    .aka-nav-btn:focus-visible,.aka-action:focus-visible { outline:2px solid #fb923c; outline-offset:2px; }
+    .aka-action.primary { background:#b91c1c;color:white;border-color:#ef4444;font-weight:600; }
+    .aka-action:disabled { opacity:.6;cursor:not-allowed; }
+    .aka-today-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px; }
+    .aka-today-card { background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-xl);padding:16px;min-width:0;overflow-wrap:anywhere; }
+    .aka-today-card h2 { margin:0 0 10px;font-size:1rem; }
+    .aka-today-card p { margin:8px 0;color:var(--text-secondary);font-size:.9rem; }
+    .aka-bottom-btn { flex:1;min-width:0;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:transparent;border:none;color:var(--text-secondary);font:600 .70rem 'Outfit',system-ui,sans-serif;cursor:pointer;padding:3px 0; }
+    .aka-bottom-btn[aria-current="page"] { color:#fb923c; }
+    .aka-bottom-btn:focus-visible { outline:2px solid #fb923c;outline-offset:-3px; }
+    @media(max-width:380px) { .aka-bottom-btn { font-size:.65rem; } .aka-today-card {padding:12px;} }
     @keyframes aka-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
     @keyframes aka-flare { 0%, 100% { opacity: .7; } 50% { opacity: 1.6; } }
     @keyframes aka-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -97,10 +112,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
         </div>
       </div>
       <div style="display:flex; flex-direction:column; gap:6px; padding:6px; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:var(--radius-xl)">
-        <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="💬" accent="review" active="{{ isChannel }}" on-click="{{ goChannel }}" hint-size="100%,44px" style="width:100%; justify-content:flex-start">Channel</x-import>
-        <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="📅" accent="review" active="{{ isBoard }}" on-click="{{ goBoard }}" hint-size="100%,44px" style="width:100%; justify-content:flex-start">Board</x-import>
-        <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="🏷️" accent="review" active="{{ isStanding }}" on-click="{{ goStanding }}" hint-size="100%,44px" style="width:100%; justify-content:flex-start">Standing</x-import>
-        <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="🔗" accent="review" active="{{ isHub }}" on-click="{{ goHub }}" hint-size="100%,44px" style="width:100%; justify-content:flex-start">Hub</x-import>
+        <button type="button" class="aka-nav-btn" aria-current="{{ currentToday }}" onClick="{{ goToday }}">⌂ Today</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentReminders }}" onClick="{{ goReminders }}">📣 Reminders</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentChannel }}" onClick="{{ goChannel }}">💬 Channel</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentBoard }}" onClick="{{ goBoard }}">📅 Board</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentStanding }}" onClick="{{ goStanding }}">🏷️ Standing</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentHub }}" onClick="{{ goHub }}">🔗 Hub</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentContracts }}" onClick="{{ goContracts }}">📜 Contracts</button>
       </div>
       <div style="margin-top:auto; display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--border-color); border-radius:var(--radius-2xl); background:var(--bg-card)">
         <span style="font-size:.75rem; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-secondary); font-weight:600">Reading as</span>
@@ -117,6 +135,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <img src="assets/logo-moon-3a.png" alt="" aria-hidden="true" style="width:44px; height:44px; flex:none; margin:-5px">
           <span style="font-weight:700; font-size:1.15rem; letter-spacing:2px; text-transform:uppercase">akatsuki</span>
         </div>
+        <button type="button" class="aka-action" aria-label="Settings" onClick="{{ openSettings }}">⚙️</button>
       </div>
     </sc-if>
     <sc-if value="{{ navBar }}" hint-placeholder-val="{{ false }}">
@@ -125,11 +144,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <img src="assets/logo-moon-3a.png" alt="" aria-hidden="true" style="width:44px; height:44px; flex:none; margin:-5px">
           <span style="font-weight:700; font-size:1.2rem; letter-spacing:2px; text-transform:uppercase">akatsuki</span>
         </div>
-        <div style="display:flex; gap:6px; padding:6px; background:var(--bg-secondary); border:1px solid var(--border-color); border-radius:var(--radius-xl)">
-          <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="💬" accent="review" active="{{ isChannel }}" on-click="{{ goChannel }}" hint-size="auto,44px">Channel</x-import>
-          <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="📅" accent="review" active="{{ isBoard }}" on-click="{{ goBoard }}" hint-size="auto,44px">Board</x-import>
-          <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="🏷️" accent="review" active="{{ isStanding }}" on-click="{{ goStanding }}" hint-size="auto,44px">Standing</x-import>
-          <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Tab" layout="inline" icon="🔗" accent="review" active="{{ isHub }}" on-click="{{ goHub }}" hint-size="auto,44px">Hub</x-import>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; padding:6px; background:var(--bg-secondary); border:1px solid var(--border-color); border-radius:var(--radius-xl)">
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentToday }}" onClick="{{ goToday }}">⌂ Today</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentReminders }}" onClick="{{ goReminders }}">📣 Reminders</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentChannel }}" onClick="{{ goChannel }}">💬 Channel</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentBoard }}" onClick="{{ goBoard }}">📅 Board</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentStanding }}" onClick="{{ goStanding }}">🏷️ Standing</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentHub }}" onClick="{{ goHub }}">🔗 Hub</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentContracts }}" onClick="{{ goContracts }}">📜 Contracts</button>
         </div>
         <div style="display:flex; align-items:center; gap:14px">
           <span style="font-size:.85rem; color:var(--text-secondary)">Reading as <span style="font-weight:600; color: {{ viewerColor }}">{{ viewerName }}</span></span>
@@ -138,20 +160,67 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
       </div>
     </sc-if>
 
+    <sc-if value="{{ showDailyTabs }}">
+      <nav aria-label="Daily sections" style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button type="button" class="aka-nav-btn" aria-current="{{ currentChannel }}" onClick="{{ goChannel }}">💬 Channel</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentBoard }}" onClick="{{ goBoard }}">📅 Board</button>
+          <button type="button" class="aka-nav-btn" aria-current="{{ currentStanding }}" onClick="{{ goStanding }}">🏷️ Standing</button>
+      </nav>
+    </sc-if>
     <header style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap">
       <div style="display:flex; flex-direction:column; gap:6px; min-width:0">
         <h1 style="margin:0; font-size:var(--fs-h2); font-weight:700; line-height:1.15; letter-spacing:-.5px; background:linear-gradient(135deg, #f0f0f5 0%, #fdba74 55%, #ef4444 100%); -webkit-background-clip:text; background-clip:text; color:transparent">{{ pageTitle }}</h1>
         <p style="margin:0; color:var(--text-secondary); font-size:var(--fs-base); text-wrap:pretty">{{ pageSub }}</p>
+        <sc-if value="{{ showLegacyHeader }}">
         <div style="display:flex; align-items:center; gap:8px; margin-top:4px">
           <span style="width:9px; height:9px; border-radius:50%; background: {{ dayDotColor }}; box-shadow: 0 0 12px {{ dayDotColor }}; animation: {{ dayDotAnim }}"></span>
           <span style="font-size:.85rem; color:var(--text-secondary)">{{ dayStatus }}</span>
         </div>
+        </sc-if>
       </div>
+      <sc-if value="{{ showLegacyHeader }}">
       <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap">
         <x-import component-from-global-scope="ScripturaDesignSystem_72b484.SegmentedControl" options="{{ viewerOptions }}" value="{{ viewAs }}" on-change="{{ setViewAs }}" accent="review" hint-size="auto,44px"></x-import>
         <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" accent="danger" icon="✍️" on-click="{{ toggleCompose }}" hint-size="auto,44px">{{ composeLabel }}</x-import>
       </div>
+      </sc-if>
     </header>
+    <sc-if value="{{ showReminderWorkspace }}">
+      <section aria-label="Reminder overview" style="display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="aka-action primary" onClick="{{ newReminder }}" disabled="{{ reminderDisabled }}">＋ New reminder (General)</button>
+          <button type="button" class="aka-action" onClick="{{ openReminders }}" disabled="{{ reminderDisabled }}">Manage reminders</button>
+          <button type="button" class="aka-action" onClick="{{ refreshToday }}" disabled="{{ reminderDisabled }}">Refresh</button>
+        </div>
+        <div role="status" aria-live="polite" style="color:var(--text-secondary);font-size:.9rem">{{ todayStatus }}</div>
+        <sc-if value="{{ todayReady }}">
+          <div class="aka-today-grid">
+            <sc-for list="{{ todayGroups }}" as="group">
+              <section class="aka-today-card">
+                <h2>{{ group.label }} · {{ group.count }}</h2>
+                <sc-if value="{{ group.empty }}"><p>None.</p></sc-if>
+                <sc-for list="{{ group.items }}" as="item">
+                  <div style="padding:9px 0;border-top:1px solid var(--border-color)">
+                    <strong>{{ item.title }}</strong>
+                    <p>{{ item.source }} · {{ item.when }}</p>
+                  </div>
+                </sc-for>
+                <sc-if value="{{ group.more }}"><p>More available in Reminders.</p></sc-if>
+              </section>
+            </sc-for>
+            <section class="aka-today-card"><h2>Completed today · {{ todayCompleted }}</h2><p>Completed occurrences, using this device's calendar day.</p></section>
+          </div>
+        </sc-if>
+        <sc-if value="{{ isToday }}">
+          <div class="aka-today-grid">
+            <section class="aka-today-card"><h2>Daily board</h2><p>Open the existing weekday/weekend schedule.</p><button type="button" class="aka-action" onClick="{{ goBoard }}">View board</button></section>
+            <section class="aka-today-card"><h2>Channel</h2><p>Open claims and conflict decisions in the existing Channel.</p><button type="button" class="aka-action" onClick="{{ goChannel }}">Open channel</button></section>
+            <section class="aka-today-card"><h2>Connections</h2><p>Review app connections and health findings in Hub.</p><button type="button" class="aka-action" onClick="{{ goHub }}">Open hub</button></section>
+          </div>
+        </sc-if>
+        <sc-if value="{{ isReminders }}"><p style="color:var(--text-secondary)">Manage all categories, recurrence, location conditions and history in the existing reminder panel. Use its folder selector for reminders outside General.</p></sc-if>
+      </section>
+    </sc-if>
 
     <sc-if value="{{ composeClaim }}" hint-placeholder-val="{{ false }}">
       <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Card" hint-size="100%,160px" style="animation: aka-in .3s ease">
@@ -597,7 +666,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
 
     <sc-if value="{{ isHub }}" hint-placeholder-val="{{ false }}">
       <div style="display:flex; flex-direction:column; gap:22px">
-        <section aria-label="Contracts registry" style="display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid rgba(249,115,22,.35); border-radius:var(--radius-xl); background:var(--bg-card)">
+        <section id="contracts-registry" aria-label="Contracts registry" style="display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid rgba(249,115,22,.35); border-radius:var(--radius-xl); background:var(--bg-card)">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px">
             <div style="display:flex; flex-direction:column; gap:4px">
               <strong style="color:#fb923c; font-size:1rem">📜 Contracts registry</strong>
@@ -911,12 +980,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     </sc-if>
   </main>
   <sc-if value="{{ mobile }}" hint-placeholder-val="{{ false }}">
-    <nav aria-label="Sections" style="position:fixed; left:0; right:0; bottom:0; z-index:20; display:flex; padding:0 4px env(safe-area-inset-bottom, 0); background:rgba(18,18,26,.96); backdrop-filter:blur(10px); border-top:1px solid rgba(239,68,68,.25)">
-      <button type="button" onClick="{{ goChannel }}" style="flex:1; min-width:0; min-height:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:none; cursor:pointer; font-family:'Outfit', system-ui, sans-serif; font-size:.72rem; font-weight:600; color: {{ tabChannelColor }}"><span style="font-size:1.25rem; line-height:1">💬</span>Channel</button>
-      <button type="button" onClick="{{ goBoard }}" style="flex:1; min-width:0; min-height:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:none; cursor:pointer; font-family:'Outfit', system-ui, sans-serif; font-size:.72rem; font-weight:600; color: {{ tabBoardColor }}"><span style="font-size:1.25rem; line-height:1">📅</span>Board</button>
-      <button type="button" onClick="{{ goStanding }}" style="flex:1; min-width:0; min-height:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:none; cursor:pointer; font-family:'Outfit', system-ui, sans-serif; font-size:.72rem; font-weight:600; color: {{ tabStandingColor }}"><span style="font-size:1.25rem; line-height:1">🏷️</span>Standing</button>
-      <button type="button" onClick="{{ goHub }}" style="flex:1; min-width:0; min-height:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:none; cursor:pointer; font-family:'Outfit', system-ui, sans-serif; font-size:.72rem; font-weight:600; color: {{ tabHubColor }}"><span style="font-size:1.25rem; line-height:1">🔗</span>Hub</button>
-      <button type="button" onClick="{{ openSettings }}" style="flex:1; min-width:0; min-height:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:none; cursor:pointer; font-family:'Outfit', system-ui, sans-serif; font-size:.72rem; font-weight:600; color: {{ tabSettingsColor }}"><span style="font-size:1.25rem; line-height:1">⚙️</span>Settings</button>
+    <nav aria-label="Sections" style="position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;padding:0 4px env(safe-area-inset-bottom,0);background:rgba(18,18,26,.96);border-top:1px solid rgba(239,68,68,.25)">
+      <button type="button" class="aka-bottom-btn" aria-current="{{ currentToday }}" onClick="{{ goToday }}"><span aria-hidden="true" style="font-size:1.15rem">⌂</span>Today</button>
+      <button type="button" class="aka-bottom-btn" aria-current="{{ currentReminders }}" onClick="{{ goReminders }}"><span aria-hidden="true" style="font-size:1.15rem">📣</span>Reminders</button>
+      <button type="button" class="aka-bottom-btn" aria-current="{{ currentDaily }}" onClick="{{ goDaily }}"><span aria-hidden="true" style="font-size:1.15rem">📅</span>Daily</button>
+      <button type="button" class="aka-bottom-btn" aria-current="{{ currentHub }}" onClick="{{ goHub }}"><span aria-hidden="true" style="font-size:1.15rem">🔗</span>Hub</button>
+      <button type="button" class="aka-bottom-btn" aria-current="{{ currentContracts }}" onClick="{{ goContracts }}"><span aria-hidden="true" style="font-size:1.15rem">📜</span>Contracts</button>
     </nav>
   </sc-if>
   <sc-if value="{{ settingsOpen }}" hint-placeholder-val="{{ false }}">
@@ -1017,7 +1086,8 @@ class Component extends DCLogic {
       const oauthErr = q.get('error_description');
       if (oauthErr) history.replaceState(null, '', location.pathname);
       this.setState({ session: session || null, authChecked: true, authMsg: oauthErr ? 'Sign-in failed: ' + oauthErr.replace(/\+/g, ' ') : '' });
-      this.sb.auth.onAuthStateChange((_e, s) => { this.setState({ session: s || null }); if (s) { this.loadLive(); if (this.state.contractsExpanded) this.loadContracts(); } else { this.locStop(false); this._contractsRequest++; this.setState({ live: null, contractsStatus: 'signed-out', contractApps: [], contractServices: [], contractVersions: [], contractServiceKey: '' }); } });
+      this.resetToday(session);
+      this.sb.auth.onAuthStateChange((_e, s) => { this.setState({ session: s || null }); this.resetToday(s); if (s) { this.loadLive(); if (this.state.contractsExpanded) this.loadContracts(); } else { this.locStop(false); this._contractsRequest++; this.setState({ live: null, contractsStatus: 'signed-out', contractApps: [], contractServices: [], contractVersions: [], contractServiceKey: '' }); } });
       if (session) await this.loadLive();
     } catch (e) { this.setState({ authChecked: true, authMsg: 'Could not reach Supabase: ' + e.message }); }
   }
@@ -1040,7 +1110,7 @@ class Component extends DCLogic {
   }
   async loadLive() {
     if (!this.sb) return;
-    if (!this.bcPanel && window.AkatsukiBroadcastPanel) this.bcPanel = window.AkatsukiBroadcastPanel(this.sb, { bottom: 84, app: 'akatsuki' }).mount();   // R054 stand-in until Roadmap's section
+    this.ensureReminderPanel(); // preserve the existing floating launcher and notification entry.
     this.setState({ liveBusy: true });
     try {
       const [apps, routes, sources, creds] = await Promise.all([
@@ -1067,6 +1137,56 @@ class Component extends DCLogic {
       this.loadVisits();
       if (localStorage.getItem('akatsuki_loc_on') !== '0') this.locStart();
     } catch (e) { this.setState({ liveBusy: false, authMsg: 'Load failed: ' + e.message }); }
+  }
+  _todayRequest = 0;
+  _todayOwner = null;
+  _todayStopped = false;
+  resetToday(session) {
+    const owner = session?.user?.id || null;
+    if (owner !== this._todayOwner) {
+      this._todayOwner = owner; ++this._todayRequest;
+      clearTimeout(this._todayQueued);
+      if (this.bcPanel) { this.bcPanel.unmount(); this.bcPanel = null; }
+      this.setState({ today:null, todayStatus:'idle', todayMessage:'' });
+    }
+    if(owner) {
+      clearTimeout(this._todayQueued);
+      this._todayQueued=setTimeout(()=>this.loadToday(),0);
+    }
+  }
+  async loadToday() {
+    if(this._todayStopped || !['today','reminders'].includes(this.state.view)) return;
+    const owner=this.state.session?.user?.id;
+    const request=++this._todayRequest;
+    if(!owner || !this.sb || !window.AkatsukiToday || navigator.onLine===false) {
+      this.setState({today:null,todayStatus:'unavailable',todayMessage:'Reminder data unavailable. Sign in and connect to refresh.'});return;
+    }
+    this.setState({today:null,todayStatus:'loading',todayMessage:''});
+    const current=()=>!this._todayStopped && request===this._todayRequest && this.state.session?.user?.id===owner && this._todayOwner===owner;
+    try {
+      const today=await window.AkatsukiToday.load(this.sb,owner);
+      if(current()) this.setState({today,todayStatus:'ready',todayMessage:''});
+    } catch(e) {
+      if(current()) this.setState({today:null,todayStatus:'unavailable',todayMessage:e.message||'Reminder data unavailable.'});
+    }
+  }
+  ensureReminderPanel() {
+    if(!this.state.session || !this.sb || !window.AkatsukiBroadcastPanel) return null;
+    if(!this.bcPanel) this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',onClosed:()=>this.loadToday()}).mount();
+    return this.bcPanel;
+  }
+  showReminderPanel(newTask=false) {
+    const panel=this.ensureReminderPanel();
+    if(panel) newTask ? panel.openNew() : panel.open();
+  }
+  selectView(view,contracts=false) {
+    const next={view,compose:false,contractsShortcut:contracts};
+    if(['channel','board','standing'].includes(view)) next.dailyView=view;
+    if(contracts) next.contractsExpanded=true;
+    this.setState(next,()=>{
+      if(contracts) {this.loadContracts();document.getElementById('contracts-registry')?.scrollIntoView({block:'start'});}
+      if(['today','reminders'].includes(view)) this.loadToday();
+    });
   }
   _contractsRequest = 0;
   async loadContracts() {
@@ -1167,7 +1287,7 @@ class Component extends DCLogic {
   REG0 = { id: '', name: '', role: 'app', pattern: 'stream', session: 'jwt', address: '', clock: '', clockTrust: 'trigger', deletes: 'soft', emits: '', accepts: '', priv: '', owners: 'yes', reach: '', writes: 'record', health: '', backup: '', payloadMap: '', ownedPaths: '', endpoint: '', credential: '', fetchPolicy: '', quota: '' };
 
   state = {
-    view: 'channel', viewAs: null, compose: false, flare: false, board: 'weekday',
+    view: 'today', dailyView: 'channel', contractsShortcut: false, today: null, todayStatus: 'idle', todayMessage: '', viewAs: null, compose: false, flare: false, board: 'weekday',
     contractsExpanded: false, contractsStatus: 'idle', contractsMessage: '', contractApps: [], contractServices: [], contractServiceKey: '', contractVersions: [], contractVersionsStatus: 'idle', contractVersionsMessage: '',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
@@ -1198,9 +1318,19 @@ class Component extends DCLogic {
     this.onResize = () => this.setState({ vw: window.innerWidth });
     this.onKey = (e) => { if (e.key === 'Escape') this.setState({ settingsOpen: false }); };
     window.addEventListener('resize', this.onResize); document.addEventListener('keydown', this.onKey);
+    this._todayStopped=false;
+    this.onTodayRefresh=()=>this.loadToday();
+    window.addEventListener('focus',this.onTodayRefresh);
+    window.addEventListener('online',this.onTodayRefresh);
+    window.addEventListener('offline',this.onTodayRefresh);
+    this._todayTimer=setInterval(this.onTodayRefresh,60000);
     this.initLive();
   }
-  componentWillUnmount() { window.removeEventListener('resize', this.onResize); document.removeEventListener('keydown', this.onKey); if (this.locH) this.locH.stop(); clearInterval(this._lv); clearInterval(this._lt); }
+  componentWillUnmount() { window.removeEventListener('resize', this.onResize); document.removeEventListener('keydown', this.onKey); if (this.locH) this.locH.stop(); clearInterval(this._lv); clearInterval(this._lt);
+    this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
+    for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
+    if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
+  }
   componentDidUpdate(prev) { if (prev.viewAs !== this.props.viewAs) this.setState({ viewAs: this.props.viewAs || 'attacker' }); }
 
   sq(name) { return this.SQUADS.find(s => s.name === name); }
@@ -1263,7 +1393,7 @@ class Component extends DCLogic {
     const viewerColor = this.colorOf(viewerName);
     const nav = this.props.nav || 'rail';
     const strength = S.atmo || this.props.atmosphere || 'strong';
-    const mobile = (S.vw || window.innerWidth) < 760;
+    const mobile = (S.vw || window.innerWidth) < 900;
     const moonOn = (this.props.moon || 'rising') !== 'hidden';
     const live = S.challengers.some(c => c.status === 'pending');
     const pendingCount = S.challengers.filter(c => c.status === 'pending').length;
@@ -1426,6 +1556,10 @@ class Component extends DCLogic {
 
     // hub
     const isHub = S.view === 'hub';
+    const isToday=S.view==='today', isReminders=S.view==='reminders', isDaily=['channel','board','standing'].includes(S.view);
+    const todaySnapshot=window.AkatsukiToday?.visible(S.today,S.session?.user?.id);
+    const todayReady=!!todaySnapshot && S.todayStatus==='ready' && navigator.onLine!==false;
+    const current=(on)=>on?'page':'false';
     const apps = S.apps || this.HUB_APPS;
     const reg = S.reg || this.REG0;
     const MONO = 'ui-monospace, Menlo, monospace';
@@ -1574,7 +1708,18 @@ class Component extends DCLogic {
 
     return {
       ...locVals, ...nameVals,
-      isHub, goHub: () => this.setState({ view: 'hub' }),
+      isHub,isToday,isReminders,showReminderWorkspace:isToday||isReminders,showLegacyHeader:!isToday&&!isReminders,
+      showDailyTabs:mobile&&isDaily,
+      currentToday:current(isToday),currentReminders:current(isReminders),currentDaily:current(isDaily),
+      currentChannel:current(S.view==='channel'),currentBoard:current(S.view==='board'),currentStanding:current(S.view==='standing'),
+      currentHub:current(isHub&&!S.contractsShortcut),currentContracts:current(isHub&&S.contractsShortcut),
+      goToday:()=>this.selectView('today'),goReminders:()=>this.selectView('reminders'),
+      goDaily:()=>this.selectView(S.dailyView||'channel'),goHub:()=>this.selectView('hub'),goContracts:()=>this.selectView('hub',true),
+      reminderDisabled:!S.session||!window.AkatsukiBroadcastPanel,
+      openReminders:()=>this.showReminderPanel(),newReminder:()=>this.showReminderPanel(true),refreshToday:()=>this.loadToday(),
+      todayReady,todayGroups:todayReady?todaySnapshot.groups:[],todayCompleted:todayReady?todaySnapshot.completed:'—',
+      todayStatus:todayReady?'Shared reminders · refreshed '+new Date(todaySnapshot.updated).toLocaleTimeString() :
+        !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
       contractsExpanded: !!S.contractsExpanded, toggleContracts: () => this.toggleContracts(),
       contractsToggleLabel: S.contractsExpanded ? 'Hide contracts' : 'View contracts', reloadContracts: () => this.loadContracts(),
       contractsReady: S.contractsStatus === 'ready',
@@ -1593,7 +1738,7 @@ class Component extends DCLogic {
       contractVersionsStatus: S.contractVersionsStatus === 'loading' ? 'Loading published versions…'
         : S.contractVersionsStatus === 'ready' ? (S.contractVersions || []).length ? 'Published / deprecated versions only.' : 'No published versions for this service.'
         : S.contractVersionsMessage || 'Versions unavailable.',
-      composeClaim: S.compose && !isHub, composeHub: S.compose && isHub,
+      composeClaim: S.compose && isDaily, composeHub: S.compose && isHub,
       hubApps, hubLinks, hubVocab, hubSources, hubCreds, regIsApi: reg.role === 'api', regBlocked,
       reg, setReg, submitReg, regVerdictText, regVerdictColor: !reg.id || !reg.name ? 'var(--text-muted)' : regJ.color,
       hubRegistered: apps.length, hubLinkable: verdicts.filter(v => v === 'linkable').length, hubCost: verdicts.filter(v => v === 'linkable · with cost').length, hubNotReady: verdicts.filter(v => v === 'not ready').length,
@@ -1613,7 +1758,7 @@ class Component extends DCLogic {
       authEmail: S.authEmail || '', setAuthEmail: (e) => this.setState({ authEmail: e.target.value }),
       sendLink: () => this.sendLink(), signOut: () => this.sb && this.sb.auth.signOut(), reloadLive: () => this.loadLive(),
       atmosphere, navRail: nav === 'rail' && !mobile, navBar: nav === 'bar' && !mobile, mobile,
-      mainPad: mobile ? '16px 16px 88px' : '28px 32px 48px',
+      mainPad: mobile ? '16px 16px calc(96px + env(safe-area-inset-bottom, 0px))' : '28px 32px 48px',
       tabChannelColor: S.view === 'channel' ? '#f97316' : '#8888aa', tabBoardColor: S.view === 'board' ? '#f97316' : '#8888aa',
       tabStandingColor: S.view === 'standing' ? '#f97316' : '#8888aa', tabHubColor: S.view === 'hub' ? '#f97316' : '#8888aa', tabSettingsColor: S.settingsOpen ? '#f97316' : '#8888aa',
       settingsOpen: !!S.settingsOpen, openSettings: () => this.setState({ settingsOpen: true }), closeSettings: () => this.setState({ settingsOpen: false }), stop: (e) => e.stopPropagation(),
@@ -1622,13 +1767,13 @@ class Component extends DCLogic {
       atmoOptions: [{ value: 'whisper', label: 'Whisper' }, { value: 'strong', label: 'Strong' }, { value: 'off', label: 'Off' }], atmoValue: strength, setAtmo: (v) => this.setState({ atmo: v }),
       reloadSettings: () => { this.loadLive(); this.setState({ settingsOpen: false }); }, signOutSettings: () => { this.setState({ settingsOpen: false }); this.sb && this.sb.auth.signOut(); },
       isChannel: S.view === 'channel', isBoard: S.view === 'board', isStanding: S.view === 'standing',
-      goChannel: () => this.setState({ view: 'channel' }), goBoard: () => this.setState({ view: 'board' }), goStanding: () => this.setState({ view: 'standing' }),
+      goChannel:()=>this.selectView('channel'),goBoard:()=>this.selectView('board'),goStanding:()=>this.selectView('standing'),
       viewAs, viewerName, viewerColor, isAttacker,
       viewerNote: isAttacker ? 'Attacker. You hold the channel.' : 'Defender, admitted and marked. Standing ' + this.standing(S.allies.Cleaning || {}) + ' / 90.',
       viewerOptions: [{ value: 'attacker', label: 'Executive' }, { value: 'ally', label: 'Cleaning' }],
       setViewAs: (v) => this.setState({ viewAs: v }),
-      pageTitle: S.view === 'channel' ? 'Before the day locks' : S.view === 'board' ? 'The board' : S.view === 'hub' ? 'The hub' : 'Standing',
-      pageSub: S.view === 'channel' ? 'Every squad posts its claims here, where the conflict can be seen — not resolved silently inside the clash resolver.'
+      pageTitle: isToday ? 'Today' : isReminders ? 'Reminders' : S.view === 'channel' ? 'Before the day locks' : S.view === 'board' ? 'The board' : S.view === 'hub' ? 'The hub' : 'Standing',
+      pageSub: isToday ? new Date().toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}) : isReminders ? 'Shared tasks, schedules and reminder history.' : S.view === 'channel' ? 'Every squad posts its claims here, where the conflict can be seen — not resolved silently inside the clash resolver.'
         : S.view === 'board' ? 'One base squad owns the day. Timed interrupts block it. Weekday and weekend boards are separate.'
         : S.view === 'hub' ? 'Every app files a card. Akatsuki judges it before anyone writes an adapter — edges flexible, core rigid. Apps talk to the hub, never to each other.'
         : 'Attackers are the source. Allies carry a mark for being let in; it deepens with use and fades when quiet.',
