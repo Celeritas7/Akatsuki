@@ -887,7 +887,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                         <label><span class="aka-contract-note">Contract key</span><input class="aka-contract-field" value="{{ managedEditor.key }}" onChange="{{ editVersionKey }}" disabled="{{ managedIdentityLocked }}" maxlength="64" placeholder="lex-v1"></label>
                         <label><span class="aka-contract-note">Version</span><input class="aka-contract-field" value="{{ managedEditor.version }}" onChange="{{ editVersionNumber }}" disabled="{{ managedIdentityLocked }}" maxlength="29" placeholder="1.0.0"></label>
                       </div>
-                      <label><span class="aka-contract-note">Specification JSON (object, max 32 KiB; no secrets)</span><textarea class="aka-contract-field" rows="10" style="font-family:monospace;resize:vertical" value="{{ managedEditor.spec }}" onChange="{{ editVersionSpec }}" disabled="{{ managedBusy }}"></textarea></label>
+                      <label><span class="aka-contract-note">Specification JSON (object, max 32 KiB; unique keys; no secrets)</span><textarea class="aka-contract-field" rows="10" style="font-family:monospace;resize:vertical" value="{{ managedEditor.spec }}" onChange="{{ editVersionSpec }}" disabled="{{ managedBusy }}"></textarea></label>
                     </sc-if>
                     <sc-if value="{{ managedConfirmation }}">
                       <p>{{ managedEditor.key }} · v{{ managedEditor.version }} · saved revision {{ managedEditor.revision }}</p>
@@ -905,6 +905,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                     <h3>{{ version.contract_key }} · v{{ version.version }}</h3>
                     <p>{{ version.managementLabel }} · Revision {{ version.revision }}</p>
                     <p>Owner review: {{ version.reviewLabel }}</p>
+                    <sc-if value="{{ version.specificationNeedsShortening }}"><p>Saved specification exceeds the supported review size. Edit and shorten it before review or publication.</p></sc-if>
                     <p>Published: {{ version.publishedLabel }} · Deprecated: {{ version.deprecatedLabel }}</p>
                     <details><summary>Specification and digest</summary><p>Recorded SHA-256: {{ version.digestLabel }}</p><pre class="aka-contract-spec">{{ version.specificationLabel }}</pre></details>
                     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
@@ -1879,7 +1880,7 @@ class Component extends DCLogic {
     }else{
       const current=this.state.managedRows.find(r=>r.contract_key===row?.contract_key&&r.version===row?.version&&r.revision===row?.revision);
       if(!window.AkatsukiContractsView.allowedVersionAction(action,current,retired))return;
-      editor={action,key:current.contract_key,version:current.version,spec:JSON.stringify(current.specification,null,2),revision:current.revision};
+      editor={action,key:current.contract_key,version:current.version,spec:current.specification_text,revision:current.revision};
     }
     ++this._manageEpoch;
     this.setState({registryActionNotice:'',managedEditor:editor,managedMessage:'',managedError:false});
@@ -2363,6 +2364,7 @@ class Component extends DCLogic {
     const manageRows=manageReady?registryView.versionRows(S.managedRows,registryQuery).map(row=>({...row,
       managementLabel:row.lifecycle==='draft'?(row.reviewed_at?'Reviewed draft':'Unreviewed draft'):row.lifecycle,
       reviewLabel:row.reviewed_at?new Date(row.reviewed_at).toLocaleString():'Not recorded',
+      specificationNeedsShortening:row.lifecycle==='draft'&&typeof row.specification_text==='string'&&new TextEncoder().encode(row.specification_text).length>32768,
       canSave:registryView.allowedVersionAction('save',row,manageRetired),canReview:registryView.allowedVersionAction('review',row,manageRetired),
       canPublish:registryView.allowedVersionAction('publish',row,manageRetired),canDeprecate:registryView.allowedVersionAction('deprecate',row,manageRetired),
       edit:()=>this.openVersion('save',row,manageTicket,manageEpoch),review:()=>this.openVersion('review',row,manageTicket,manageEpoch),
@@ -2615,7 +2617,7 @@ class Component extends DCLogic {
       managedIdentityLocked:S.managedBusy||manageEdit.action!=='create',managedEditor:manageEdit,
       managedEditorTitle:manageLabels[manageEdit.action]||'Version action',
       managedSubmitLabel:S.managedBusy?'Submitting…':manageLabels[manageEdit.action]||'Submit',
-      managedConfirmationText:manageEdit.action==='review'?'Confirm that you reviewed the saved specification below. This is an owner review, not independent approval.':
+      managedConfirmationText:manageEdit.action==='review'?'Confirm that you reviewed the exact saved specification below. This is an owner review, not independent approval.':
         manageEdit.action==='publish'?'Publish this reviewed revision to the contract library. The specification and publication digest cannot be changed. This does not grant access.':
         'Deprecate this published version. It remains discoverable and its specification is unchanged.',
       createVersion:()=>this.openVersion('create',null,manageTicket,manageEpoch),
