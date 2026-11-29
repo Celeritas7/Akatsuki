@@ -25,6 +25,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         akatsuki_contract_requests:[],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
+      // Synthetic fixture only: let the review compare unrelated metadata byte-for-byte.
+      window.fixtureRegistryMetadata=()=>JSON.parse(JSON.stringify({
+        apps:data.akatsuki_contract_apps,services:data.akatsuki_contract_services,versions:data.akatsuki_contract_versions
+      }));
+      const targetEligible=(row)=>data.akatsuki_contract_apps.some(a=>a.user_id===owner&&a.app_key===row.app_key&&a.lifecycle!=='retired')&&
+        data.akatsuki_contract_services.some(s=>s.user_id===owner&&s.service_key===row.service_key&&s.lifecycle!=='retired')&&
+        data.akatsuki_contract_versions.some(v=>v.user_id===owner&&v.service_key===row.service_key&&v.contract_key===row.contract_key&&v.version===row.version&&v.lifecycle==='published');
       const session={user:{id:owner,email:'fixture@example.test'},access_token:'fixture-token'};
       const client={
         auth:{getSession:async()=>({data:{session}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},
@@ -40,6 +47,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
               fixtureReads.push(table);
               if(table==='akatsuki_task_status'&&fixtureReminderMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
+              if(table==='akatsuki_contract_requests'&&window.fixtureAccessTableMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               const rows=(data[table]||[]).filter(r=>filters.every(f=>f(r)));
               return Promise.resolve({data:rows,error:null,count:count?rows.length:null}).then(resolve,reject);
             }
@@ -58,12 +66,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
             let row=rows.find(r=>r.request_id===request_id);
             if(action==='submit'){
               if(row||rows.some(r=>['requested','reviewed'].includes(r.status)&&['app_key','service_key','contract_key','version'].every(k=>r[k]===payload[k])))return {error:{code:'23505'}};
+              if(!targetEligible(payload))return {error:{code:'55000'}};
               row={...payload,user_id:owner,request_id,status:'requested',revision:0,requested_at:'2026-11-29T00:00:00Z'};rows.push(row);
             }else{
               if(!row||row.revision!==revision)return {error:{code:'40001'}};
               if(action==='review'&&row.status==='requested'){
                 row.status='reviewed';row.revision=1;row.reviewed_by=owner;row.reviewed_at='2026-11-29T01:00:00Z';row.review_note=payload.note;
               }else if(['approve','reject'].includes(action)&&row.status==='reviewed'){
+                if(action==='approve'&&!targetEligible(row))return {error:{code:'55000'}};
                 row.status=action==='approve'?'approved':'rejected';row.revision=2;row.decided_by=owner;row.decided_at='2026-11-29T02:00:00Z';row.decision_note=payload.note;
               }else return {error:{code:'55000'}};
             }
@@ -352,7 +362,96 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await rejectionCard.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),7);
     assert.equal(await page.evaluate(()=>fixtureWrites.length),18);
+    // Review 2: use the same newly registered A2A app and service, create a
+    // successor through A2B, then use it directly in A2C (no seeded version).
+    await page.evaluate(()=>window.fixtureAccessTableMissing=true);
+    await access.getByRole('button',{name:'Refresh requests'}).click();
+    await access.getByText(/Access request workflow is not deployed/).waitFor();
+    assert.equal(await access.getByRole('article').count(),0);
+    await tabs.getByRole('button',{name:'Contract library'}).click();
+    await library.getByRole('combobox').selectOption('new-service');
+    await library.getByText('Lifecycle: deprecated',{exact:true}).waitFor();
+    await page.evaluate(()=>window.fixtureAccessTableMissing=false);
+
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await card.getByText(/deprecated · Revision 5/).waitFor();
+    await manager.getByRole('button',{name:'New contract version'}).click();
+    await editor.getByLabel('Contract key',{exact:true}).fill('new-contract');
+    await editor.getByLabel('Version',{exact:true}).fill('2.0.0');
+    await spec.fill('{"resources":["successor"]}');
+    await editor.getByRole('button',{name:'Create draft',exact:true}).click();
+    const successor=manager.getByRole('article').filter({has:heading('new-contract · v2.0.0')});
+    await successor.getByText(/Unreviewed draft · Revision 0/).waitFor();
+
+    await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
+    await access.getByRole('button',{name:'New access request'}).click();
+    await combos.nth(0).selectOption('new-app');
+    await combos.nth(1).selectOption('new-service');
+    await requestForm.getByText('No eligible published versions for this service.',{exact:true}).waitFor();
+    assert.equal(await combos.nth(2).isDisabled(),true);
+    await requestForm.getByRole('button',{name:'Cancel request action'}).click();
+
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await successor.getByRole('button',{name:'Review saved draft'}).click();
+    await editor.getByRole('button',{name:'Confirm owner review'}).click();
+    await successor.getByText(/Reviewed draft · Revision 1/).waitFor();
+    await successor.getByRole('button',{name:'Publish reviewed version'}).click();
+    await editor.getByRole('button',{name:'Confirm publication'}).click();
+    await successor.getByText(/published · Revision 2/).waitFor();
+
+    const registryBeforeDecision=await page.evaluate(()=>window.fixtureRegistryMetadata());
+    await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
+    const submitSuccessor=async requestPurpose=>{
+      await access.getByRole('button',{name:'New access request'}).click();
+      await combos.nth(0).selectOption('new-app');await combos.nth(1).selectOption('new-service');
+      await combos.nth(2).selectOption('new-contract@2.0.0');
+      assert.deepEqual(await combos.nth(2).locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)),['','new-contract@2.0.0']);
+      await scopes.fill('content.read');await purpose.fill(requestPurpose);
+      await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    };
+    await submitSuccessor('Integrated successor approval');
+    const integrated=access.getByRole('article').filter({hasText:'Integrated successor approval'});
+    await integrated.getByText('new-contract · v2.0.0',{exact:true}).waitFor();
+    await integrated.getByRole('button',{name:'Review request'}).click();
+    await note.fill('Review successor metadata');await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
+    await integrated.getByRole('button',{name:'Approve in registry'}).click();
+    await note.fill('Registry-only decision');await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
+    await integrated.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixtureRegistryMetadata()),registryBeforeDecision);
+
+    await submitSuccessor('Integrated successor rejection');
+    const blocked=access.getByRole('article').filter({hasText:'Integrated successor rejection'});
+    await blocked.getByRole('button',{name:'Review request'}).click();
+    await note.fill('Reviewed before deprecation');await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
+    await blocked.getByText('Status: reviewed · Revision 1',{exact:true}).waitFor();
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await successor.getByRole('button',{name:'Deprecate version'}).click();
+    await editor.getByRole('button',{name:'Confirm deprecation'}).click();
+    await successor.getByText(/deprecated · Revision 3/).waitFor();
+    const registryAfterDeprecation=await page.evaluate(()=>window.fixtureRegistryMetadata());
+    await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
+    // The server rejects approval after deprecation. This exercises the existing
+    // explicit error/rejection path; UI eligibility presentation is not claimed.
+    await blocked.getByRole('button',{name:'Approve in registry'}).click();
+    await note.fill('Attempt after deprecation');await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
+    await access.getByText(/Request transition rejected/).waitFor();
+    await blocked.getByText('Status: reviewed · Revision 1',{exact:true}).waitFor();
+    await requestForm.getByRole('button',{name:'Cancel request action'}).click();
+    await blocked.getByRole('button',{name:'Reject in registry'}).click();
+    await note.fill('Successor deprecated');await requestForm.getByRole('button',{name:'Confirm registry rejection'}).click();
+    await blocked.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
+    await integrated.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixtureRegistryMetadata()),registryAfterDeprecation);
+    await access.getByRole('button',{name:'Refresh requests'}).click();
+    await integrated.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
+    await blocked.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
+    await fits('Integrated request history 320');
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),29);
     assert.deepEqual(errors,[]);
+    console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
     console.log('PASS A2B real runtime: create, private draft, review, edit/re-review, missing RPC retry, publish, deprecate, mobile fit');
     console.log('PASS A2A real runtime: registration validation, app and service creation, duplicate protection, missing RPC retry, mobile fit');

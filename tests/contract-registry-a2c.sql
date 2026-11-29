@@ -21,6 +21,8 @@ declare
   id2 uuid:='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   payload jsonb:='{"app_key":"pilot-app","service_key":"pilot-service","contract_key":"sample-v1","version":"1.0.0","requested_scopes":["content.read","progress.read_own"],"purpose":"Practice"}';
   r jsonb;
+  registry_before jsonb;
+  registry_after jsonb;
 begin
   begin
     perform public.akatsuki_contract_request_change('submit',id,null,payload);
@@ -28,6 +30,10 @@ begin
   exception when object_not_in_prerequisite_state then null; end;
   perform public.akatsuki_contract_version_change('review','pilot-service','sample-v1','1.0.0',0,null);
   perform public.akatsuki_contract_version_change('publish','pilot-service','sample-v1','1.0.0',1,null);
+  registry_before:=jsonb_build_object(
+    'apps',(select jsonb_agg(to_jsonb(a) order by a.app_key) from public.akatsuki_contract_apps a),
+    'services',(select jsonb_agg(to_jsonb(s) order by s.service_key) from public.akatsuki_contract_services s),
+    'versions',(select jsonb_agg(to_jsonb(v) order by v.service_key,v.contract_key,v.version) from public.akatsuki_contract_versions v));
   begin
     perform public.akatsuki_contract_request_change('submit',id,null,payload||'{"user_id":"other","status":"approved"}');
     raise exception 'Privileged payload accepted';
@@ -70,6 +76,11 @@ begin
   exception when serialization_failure then null; end;
   r:=public.akatsuki_contract_request_change('approve',id,1,'{"note":"Registry approval only"}');
   if r->>'status'<>'approved' or (r->>'revision')::int<>2 then raise exception 'Approval failed'; end if;
+  registry_after:=jsonb_build_object(
+    'apps',(select jsonb_agg(to_jsonb(a) order by a.app_key) from public.akatsuki_contract_apps a),
+    'services',(select jsonb_agg(to_jsonb(s) order by s.service_key) from public.akatsuki_contract_services s),
+    'versions',(select jsonb_agg(to_jsonb(v) order by v.service_key,v.contract_key,v.version) from public.akatsuki_contract_versions v));
+  if registry_before is distinct from registry_after then raise exception 'Request decision changed app/service/version metadata'; end if;
   if not exists(select 1 from public.akatsuki_contract_requests where request_id=id and requested_scopes=payload->'requested_scopes'
     and purpose='Practice' and reviewed_by=auth.uid() and decided_by=auth.uid() and decision_note='Registry approval only' and reviewed_at is not null and decided_at is not null)
   then raise exception 'Decision record incomplete'; end if;
@@ -80,12 +91,23 @@ begin
   perform public.akatsuki_contract_request_change('submit',id2,null,payload);
   perform public.akatsuki_contract_request_change('review',id2,0,'{"note":"Second review"}');
   perform public.akatsuki_contract_version_change('deprecate','pilot-service','sample-v1','1.0.0',2,null);
+  registry_before:=jsonb_build_object(
+    'apps',(select jsonb_agg(to_jsonb(a) order by a.app_key) from public.akatsuki_contract_apps a),
+    'services',(select jsonb_agg(to_jsonb(s) order by s.service_key) from public.akatsuki_contract_services s),
+    'versions',(select jsonb_agg(to_jsonb(v) order by v.service_key,v.contract_key,v.version) from public.akatsuki_contract_versions v));
   begin
     perform public.akatsuki_contract_request_change('approve',id2,1,'{"note":"Deprecated target"}');
     raise exception 'Deprecated target approved';
   exception when object_not_in_prerequisite_state then null; end;
   r:=public.akatsuki_contract_request_change('reject',id2,1,'{"note":"Version deprecated"}');
   if r->>'status'<>'rejected' then raise exception 'Rejection failed'; end if;
+  registry_after:=jsonb_build_object(
+    'apps',(select jsonb_agg(to_jsonb(a) order by a.app_key) from public.akatsuki_contract_apps a),
+    'services',(select jsonb_agg(to_jsonb(s) order by s.service_key) from public.akatsuki_contract_services s),
+    'versions',(select jsonb_agg(to_jsonb(v) order by v.service_key,v.contract_key,v.version) from public.akatsuki_contract_versions v));
+  if registry_before is distinct from registry_after then raise exception 'Rejected request changed app/service/version metadata'; end if;
+  if not exists(select 1 from public.akatsuki_contract_requests where request_id=id and status='approved' and revision=2) then raise exception 'Historical decision was rewritten by deprecation'; end if;
+  raise notice 'PASS Review 2 registry metadata unchanged by approval/rejection; historical decision retained';
   if (select count(*) from public.akatsuki_contract_request_events)<>6
     or (select count(*) from public.akatsuki_contract_request_events where action='approve' and actor_id=auth.uid())<>1
   then raise exception 'Journal not atomic'; end if;
@@ -126,6 +148,21 @@ begin
     raise exception 'Missing identity allowed';
   exception when invalid_authorization_specification then null; end;
   raise notice 'PASS missing identity denial';
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+do $$
+begin
+  begin
+    perform public.akatsuki_contract_request_change('review','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',0,'{"note":"anonymous"}');
+    raise exception 'Anon RPC invocation allowed';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform count(*) from public.akatsuki_contract_request_events;
+    raise exception 'Anon journal read allowed';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS Review 2 actual anonymous RPC and journal read denied even with synthetic owner claim';
 end $$;
 reset role;
 rollback;
