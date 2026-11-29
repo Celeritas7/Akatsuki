@@ -57,6 +57,17 @@
   }
   const versionKey=/^[a-z0-9][a-z0-9_-]{1,63}$/;
   const versionNumber=/^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+  // JSON.parse is used ONLY for a syntax/root-object check. Never send its
+  // resulting values to the database or stringify them for review/display.
+  // PostgreSQL validates duplicate keys and numeric/Unicode representability.
+  function specificationText(raw) {
+    if(typeof raw!=='string')throw new Error('Exact specification text unavailable. Refresh versions.');
+    if(new TextEncoder().encode(raw).length>32768)throw new Error('Specification is too large (maximum 32 KiB).');
+    let parsed;
+    try{parsed=JSON.parse(raw);}catch{throw new Error('Enter valid JSON for the specification.');}
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Specification must be a JSON object.');
+    return raw;
+  }
   function versionChange(service,editor) {
     const action=editor?.action,key=String(editor?.key??'').trim(),version=String(editor?.version??'').trim();
     if (typeof service!=='string' || !versionKey.test(service) || !versionKey.test(key)) throw new Error('Contract key must have 2–64 lowercase letters, digits, underscores or hyphens.');
@@ -65,15 +76,8 @@
     const revision=action==='create'?null:editor.revision;
     if (action!=='create' && (!Number.isInteger(revision)||revision<0||revision>=2147483647))
       throw new Error('Invalid saved revision. Refresh versions.');
-    let specification=null;
-    if (action==='create'||action==='save') {
-      try { specification=JSON.parse(editor.spec); } catch { throw new Error('Enter valid JSON for the specification.'); }
-      if (!specification || typeof specification!=='object'||Array.isArray(specification))
-        throw new Error('Specification must be a JSON object.');
-      if (new TextEncoder().encode(JSON.stringify(specification)).length>32768)
-        throw new Error('Specification is too large (maximum 32 KiB).');
-    }
-    return {action,service_key:service,contract_key:key,version,expected_revision:revision,specification};
+    const specification_text=action==='deprecate'?null:specificationText(editor.spec);
+    return {action,service_key:service,contract_key:key,version,expected_revision:revision,specification_text};
   }
   function lifecycleFailure(error) {
     const code=String(error?.code||'');
@@ -84,7 +88,7 @@
     if (code==='23505') return {status:'error',reconcile:true,message:'This version already exists. No existing version was overwritten.'};
     if (code==='40001') return {status:'error',reconcile:true,message:'The saved version changed. Cancel and refresh versions before retrying.'};
     if (code==='55000') return {status:'error',message:'Lifecycle transition rejected. Refresh and check the saved review and version state.'};
-    if (code==='22023') return {status:'error',message:'Version or specification rejected. Check the numeric version and JSON object size.'};
+    if (['22023','22P02','22003','22P05'].includes(code)) return {status:'error',message:'Version or specification rejected. Use a valid JSON object with unique keys at every depth, supported numeric and Unicode values, and at most 32 KiB of input and saved text.'};
     if (code==='54000'||code==='AK_INCOMPLETE') return {status:'error',message:'Complete version directory unavailable (250-version limit per service).'};
     if (code==='AK_SCOPE') return {status:'error',message:'Version results could not be verified for this account and service.'};
     return {status:'error',reconcile:true,message:'Lifecycle action was not confirmed. Refresh versions to check the saved state before retrying.'};
@@ -92,8 +96,10 @@
   function allowedVersionAction(action,row,retired=false) {
     if (!row || !versionKey.test(row.contract_key) || !versionNumber.test(row.version)) return false;
     if (action==='deprecate') return row.lifecycle==='published'&&!row.deprecated_at;
-    if (retired || row.lifecycle!=='draft') return false;
+    if (retired || row.lifecycle!=='draft'||typeof row.specification_text!=='string') return false;
     if (action==='save') return true;
+    // An older oversized draft can be shortened, but cannot be reviewed or published.
+    try{specificationText(row.specification_text);}catch{return false;}
     if (action==='review') return !row.reviewed_at && !row.reviewed_sha256;
     return action==='publish'&&!!row.reviewed_at&&/^[0-9a-f]{64}$/.test(row.reviewed_sha256||'');
   }
@@ -172,7 +178,7 @@
       async requestVersions(client,service,owner) {
         if(!client||!owner||!service)return {...requestFailure({code:'28000'}),versions:[]};
         try {
-          const rows=await factory(client,{owner}).listContracts(service);
+          const rows=await factory(client,{owner}).listContractMetadata(service);
           return {status:'ready',versions:rows.filter(row=>row.lifecycle==='published'&&versionKey.test(row.contract_key)&&versionNumber.test(row.version))};
         }catch(error){return {...requestFailure(error),versions:[]};}
       },
@@ -208,8 +214,17 @@
       },
       async contracts(client, serviceKey, owner) {
         if (!client || !serviceKey) return { status: 'ready', contracts: [] };
-        try { return { status: 'ready', contracts: await factory(client, owner ? {owner} : undefined).listContracts(serviceKey) }; }
-        catch (error) { return { ...classify(error), contracts: [] }; }
+        if(!owner)return {status:'signed-out',message:'Sign in to view exact contract specifications.',contracts:[]};
+        try {
+          const registry=factory(client,{owner});
+          try{return {status:'ready',contracts:await registry.listExactContracts(serviceKey)};}
+          catch(error){
+            // Pre-R2B databases still support the A1B published directory. Do
+            // not show the lossy object representation or claim it is exact.
+            if(!['42P01','PGRST205','42703','PGRST204'].includes(String(error?.code||'')))throw error;
+            return {status:'ready',contracts:(await registry.listContractMetadata(serviceKey)).map(row=>({...row,specification_text:null}))};
+          }
+        }catch(error){return {...classify(error),contracts:[]};}
       }
     };
   }
@@ -238,10 +253,11 @@
   }
   function versionRows(rows,query) {
     return find(rows,query,['contract_key','version','lifecycle']).map(row=>{
-      const spec=JSON.stringify(row.specification??{},null,2);
+      const spec=typeof row.specification_text==='string'?row.specification_text:null;
       return {...row,publishedLabel:time(row.published_at),deprecatedLabel:time(row.deprecated_at),
         digestLabel:row.specification_sha256||'Not recorded',
-        specificationLabel:spec.length>64000?spec.slice(0,64000)+'\n… Preview truncated at 64,000 characters.':spec};
+        specificationLabel:spec===null?'Exact specification text unavailable. Install the separately approved R2B migration; no approximate values are displayed.':
+          spec.length>64000?spec.slice(0,64000)+'\n… Preview truncated at 64,000 characters.':spec};
     });
   }
   function requestRows(rows,query) {
