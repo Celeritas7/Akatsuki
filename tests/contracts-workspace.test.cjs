@@ -3,7 +3,7 @@ const Registry=require('../js/akatsuki-contract-registry.js'),view=require('../j
 const owner='owner-a';
 const app=(key,user_id=owner)=>({user_id,app_key:key,name:'App '+key,lifecycle:'active',offline_capable:true});
 const service=(key,user_id=owner)=>({user_id,service_key:key,name:'Service '+key,lifecycle:'active'});
-const version=(key,lifecycle='published',user_id=owner)=>({user_id,service_key:key,contract_key:'lex',version:'1.0.0',lifecycle,specification:{resource:'words'}});
+const version=(key,lifecycle='published',user_id=owner)=>({user_id,service_key:key,contract_key:'lex',version:'1.0.0',lifecycle,specification:{resource:'words'},specification_text:'{"resource": "words"}'});
 function fixture(tables) {
   const calls=[];
   return {calls,rpc(){throw Error('Read-only workspace must not invoke RPC');},from(table){
@@ -13,15 +13,15 @@ function fixture(tables) {
     return q;
   }};
 }
-const apps='akatsuki_contract_apps', services='akatsuki_contract_services', versions='akatsuki_contract_versions';
+const apps='akatsuki_contract_apps', services='akatsuki_contract_services', versions='akatsuki_contract_versions',exactVersions='akatsuki_contract_version_text';
 test('owner-scoped exact-count reads preserve real rows and published-only filtering',async()=>{
-  const c=fixture({[apps]:{data:[app('catalyst')],count:1},[services]:{data:[service('language')],count:1},[versions]:{data:[version('language')],count:1}});
+  const c=fixture({[apps]:{data:[app('catalyst')],count:1},[services]:{data:[service('language')],count:1},[exactVersions]:{data:[version('language')],count:1}});
   const v=view.adapter(Registry);
   const r=await v.load(c,owner);assert.equal(r.status,'ready');assert.equal(r.apps[0].app_key,'catalyst');
   const vs=await v.contracts(c,'language',owner);assert.equal(vs.status,'ready');assert.equal(vs.contracts[0].version,'1.0.0');
   assert.equal(c.calls.filter(x=>x[1]==='eq'&&x[2]==='user_id'&&x[3]===owner).length,3);
-  assert(c.calls.some(x=>x[0]===versions&&x[1]==='eq'&&x[2]==='service_key'&&x[3]==='language'));
-  assert(c.calls.some(x=>x[0]===versions&&x[1]==='in'&&x[3].join()==='published,deprecated'));
+  assert(c.calls.some(x=>x[0]===exactVersions&&x[1]==='eq'&&x[2]==='service_key'&&x[3]==='language'));
+  assert(c.calls.some(x=>x[0]===exactVersions&&x[1]==='in'&&x[3].join()==='published,deprecated'));
   assert.equal(c.calls.filter(x=>x[1]==='limit'&&x[2]===250).length,3);
 });
 test('missing schema, permission denial, incomplete rows and foreign owner are not empty-success',async()=>{
@@ -37,7 +37,7 @@ test('missing schema, permission denial, incomplete rows and foreign owner are n
   }
   const r=await v.load(fixture({}),owner);assert.equal(r.status,'ready');assert.deepEqual(r.apps,[]);
   for(const wrong of [version('other'),version('language','draft'),version('language','published','owner-b')]) {
-    const result=await v.contracts(fixture({[versions]:{data:[wrong],count:1}}),'language',owner);assert.equal(result.status,'error');assert.deepEqual(result.contracts,[]);
+    const result=await v.contracts(fixture({[exactVersions]:{data:[wrong],count:1}}),'language',owner);assert.equal(result.status,'error');assert.deepEqual(result.contracts,[]);
   }
 });
 test('directory and library filters do not mutate records or invent capabilities',()=>{
@@ -47,7 +47,7 @@ test('directory and library filters do not mutate records or invent capabilities
   assert.equal(view.serviceRows([service('language')],'no match').length,0);
   const v=view.versionRows([version('language','deprecated')],'deprecated')[0];
   assert.match(v.specificationLabel,/words/);assert.equal(v.digestLabel,'Not recorded');
-  assert.match(view.versionRows([{...version('language'),specification:{x:'a'.repeat(65000)}}],'')[0].specificationLabel,/Preview truncated/);
+  assert.match(view.versionRows([{...version('language'),specification_text:JSON.stringify({x:'a'.repeat(65000)})}],'')[0].specificationLabel,/Preview truncated/);
 });
 const html=fs.readFileSync('index.html','utf8'),script=html.match(/<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/)[1];
 function logic(adapterOverride,extraWindow={},connectivity={onLine:true}) {
@@ -187,28 +187,29 @@ test('A2A invalid draft, rejected RPC and directory limit fail clearly without l
 const managed=(key,overrides={})=>({...version('one','draft'),contract_key:key,revision:0,reviewed_at:null,reviewed_sha256:null,...overrides});
 test('A2B separates exact owner-managed versions from published discovery',async()=>{
   const draft=managed('sample-v1');
-  const c=fixture({[versions]:{data:[draft],count:1}});
+  const c=fixture({[exactVersions]:{data:[draft],count:1},[versions]:{data:[draft],count:1}});
   const api=Registry(c,{owner});
   assert.equal((await api.listManagedContracts('one'))[0].lifecycle,'draft');
-  assert(c.calls.some(x=>x[0]===versions&&x[1]==='select'&&x[2].includes('reviewed_sha256')));
+  assert(c.calls.some(x=>x[0]===exactVersions&&x[1]==='select'&&x[2].includes('reviewed_sha256')));
   assert(!c.calls.some(x=>x[1]==='in'));
   await assert.rejects(()=>api.listContracts('one'),e=>e.code==='AK_SCOPE');
   assert.throws(()=>Registry(c).listManagedContracts('one'),/Owner/);
   for(const wrong of [managed('sample-v1',{user_id:'owner-b'}),managed('sample-v1',{service_key:'other'}),managed('sample-v1',{revision:null})]){
-    await assert.rejects(()=>Registry(fixture({[versions]:{data:[wrong],count:1}}),{owner}).listManagedContracts('one'),e=>e.code==='AK_SCOPE');
+    await assert.rejects(()=>Registry(fixture({[exactVersions]:{data:[wrong],count:1}}),{owner}).listManagedContracts('one'),e=>e.code==='AK_SCOPE');
   }
-  const incomplete=await view.adapter(Registry).managedContracts(fixture({[versions]:{data:[draft],count:251}}),'one',owner);
+  const incomplete=await view.adapter(Registry).managedContracts(fixture({[exactVersions]:{data:[draft],count:251}}),'one',owner);
   assert.match(incomplete.message,/250-version limit/);
-  const missing=await view.adapter(Registry).managedContracts(fixture({[versions]:{data:null,error:{code:'42703'}}}),'one',owner);
+  const missing=await view.adapter(Registry).managedContracts(fixture({[exactVersions]:{data:null,error:{code:'42703'}}}),'one',owner);
   assert.equal(missing.status,'unavailable');
 });
 test('A2B validates canonical version, object specification and action-specific fields',()=>{
   const e={action:'create',key:'sample-v1',version:'1.0.0',spec:'{"resource":"words"}',revision:99,user_id:'other'};
-  assert.deepEqual(view.versionChange('one',e),{action:'create',service_key:'one',contract_key:'sample-v1',version:'1.0.0',expected_revision:null,specification:{resource:'words'}});
+  assert.deepEqual(view.versionChange('one',e),{action:'create',service_key:'one',contract_key:'sample-v1',version:'1.0.0',expected_revision:null,specification_text:e.spec});
   for(const change of [{key:'A'},{version:'01.0.0'},{version:'1.0.0-rc1'},{spec:'[]'},{spec:'bad JSON'},{spec:JSON.stringify({x:'界'.repeat(12000)})}]){
     assert.throws(()=>view.versionChange('one',{...e,...change}));
   }
-  assert.equal(view.versionChange('one',{...e,action:'publish',revision:2}).specification,null);
+  assert.equal(view.versionChange('one',{...e,action:'publish',revision:2}).specification_text,e.spec);
+  assert.equal(view.versionChange('one',{...e,action:'deprecate',revision:2}).specification_text,null);
   assert.throws(()=>view.versionChange('one',{...e,action:'publish',revision:null}),/revision/);
   const draft=managed('sample-v1'),reviewed={...draft,reviewed_at:'2026-11-29T00:00:00Z',reviewed_sha256:'a'.repeat(64)};
   assert.equal(view.allowedVersionAction('review',draft),true);
@@ -220,12 +221,12 @@ test('A2B validates canonical version, object specification and action-specific 
   assert.equal(view.allowedVersionAction('save',{...reviewed,lifecycle:'published'}),false);
 });
 test('A2B narrow lifecycle RPC validates acknowledgement and reports stale, duplicate and missing-schema errors',async()=>{
-  const calls=[];const change=view.versionChange('one',{action:'publish',key:'sample-v1',version:'1.0.0',revision:2});
+  const calls=[];const change=view.versionChange('one',{action:'publish',key:'sample-v1',version:'1.0.0',revision:2,spec:'{"resource": "words"}'});
   let result={data:{action:'publish',service_key:'one',contract_key:'sample-v1',version:'1.0.0',revision:3,lifecycle:'published'}};
   const c={from(){throw Error('No direct table DML')},rpc:async(name,args)=>{calls.push([name,args]);return result}};
   const a=view.adapter(Registry);
   assert.equal((await a.changeVersion(c,change,owner)).status,'ready');
-  assert.deepEqual(calls[0],['akatsuki_contract_version_change',{p_action:'publish',p_service_key:'one',p_contract_key:'sample-v1',p_version:'1.0.0',p_expected_revision:2,p_specification:null}]);
+  assert.deepEqual(calls[0],['akatsuki_contract_version_change_text',{p_action:'publish',p_service_key:'one',p_contract_key:'sample-v1',p_version:'1.0.0',p_expected_revision:2,p_specification_text:'{"resource": "words"}'}]);
   result={data:{...result.data,revision:4}};
   assert.match((await a.changeVersion(c,change,owner)).message,/not confirmed/);
   for(const [code,pattern] of [['40001',/changed/],['23505',/already exists/],['PGRST202',/not deployed/],['42501',/access denied/]]){
@@ -426,4 +427,51 @@ test('R2A ambiguous and stale RPC failures require reconciliation but definite v
     assert.equal(failure(new Error('network')).reconcile,true);assert.equal(failure({code:'PGRST202'}).reconcile,undefined);
   }
   for(const failure of [view.lifecycleFailure,view.requestFailure]){assert.equal(failure({code:'40001'}).reconcile,true);assert.equal(failure({code:'23505'}).reconcile,true);}
+});
+
+test('R2B exact text transport keeps large numbers, decimal precision, exponents and source whitespace',async()=>{
+  const raw='{\n "nested":{"big":9007199254740993,"decimal":0.12345678901234567890123456789,"exponent":1e400}, "text":"日本語"\n}';
+  const calls=[];
+  const c={from(){throw Error('No table writes')},rpc:async(name,args)=>{calls.push([name,args]);return {data:{action:'create',service_key:'one',contract_key:'precise',version:'1.0.0',revision:0,lifecycle:'draft'}}}};
+  const change=view.versionChange('one',{action:'create',key:'precise',version:'1.0.0',spec:raw});
+  assert.equal(change.specification_text,raw);
+  assert.equal((await view.adapter(Registry).changeVersion(c,change,owner)).status,'ready');
+  assert.equal(calls[0][0],'akatsuki_contract_version_change_text');assert.equal(calls[0][1].p_specification_text,raw);
+  assert(!Object.hasOwn(calls[0][1],'p_specification'));
+  const duplicate='{"outer":[{"a":1,"\\u0061":2}]}';
+  assert.equal(view.versionChange('one',{action:'save',key:'precise',version:'1.0.0',revision:0,spec:duplicate}).specification_text,duplicate);
+  assert.match(view.lifecycleFailure({code:'22023'}).message,/unique keys/);
+  assert.equal(view.lifecycleFailure({code:'22023'}).reconcile,undefined);
+});
+test('R2B exact canonical text is shown rather than a lossy object; older schema shows only metadata',async()=>{
+  const raw='{"big":9007199254740993,"decimal":0.12345678901234567890123456789}';
+  const record={...version('one'),specification_text:raw,specification:JSON.parse(raw)};
+  const c=fixture({[exactVersions]:{data:[record],count:1}});
+  const exact=await view.adapter(Registry).contracts(c,'one',owner);
+  assert.equal(view.versionRows(exact.contracts,'')[0].specificationLabel,raw);
+  const old=fixture({[exactVersions]:{data:null,error:{code:'PGRST205'}},[versions]:{data:[record],count:1}});
+  const fallback=await view.adapter(Registry).contracts(old,'one',owner);
+  assert.equal(fallback.status,'ready');assert.match(view.versionRows(fallback.contracts,'')[0].specificationLabel,/Exact specification text unavailable/);
+  assert(!view.versionRows(fallback.contracts,'')[0].specificationLabel.includes('9007199254740992'));
+  assert(old.calls.some(x=>x[0]===versions&&x[1]==='select'&&!x[2].split(',').includes('specification')));
+  const denied=fixture({[exactVersions]:{data:null,error:{code:'42501'}},[versions]:{data:[record],count:1}});
+  assert.equal((await view.adapter(Registry).contracts(denied,'one',owner)).status,'error');
+  assert(!denied.calls.some(x=>x[0]===versions));
+});
+test('R2B editor/review/publication use stored exact text; oversized legacy drafts must be shortened',()=>{
+  const raw='{"limit":9007199254740993,"nested":{"n":0.12345678901234567890123456789}}';
+  const c=manageLogic({});
+  c.state.managedRows=[managed('precise',{specification_text:raw,specification:JSON.parse(raw)})];
+  for(const action of ['save','review','publish']){
+    if(action==='publish'){c.state.managedRows[0].reviewed_at='2026-11-29T00:00:00Z';c.state.managedRows[0].reviewed_sha256='b'.repeat(64);}
+    c.openVersion(action,c.state.managedRows[0],c.accountTicket(),c._manageEpoch);
+    assert.equal(c.state.managedEditor.spec,raw);
+    assert.equal(view.versionChange('one',c.state.managedEditor).specification_text,raw);
+    c.cancelVersion(c.accountTicket(),c._manageEpoch);
+  }
+  const huge=managed('precise',{specification_text:'{"text":"'+'x'.repeat(32768)+'"}'});
+  assert.equal(view.allowedVersionAction('save',huge),true);
+  assert.equal(view.allowedVersionAction('review',huge),false);
+  assert.equal(view.allowedVersionAction('publish',{...huge,reviewed_at:'2026-11-29T00:00:00Z',reviewed_sha256:'b'.repeat(64)}),false);
+  assert.equal(view.allowedVersionAction('review',managed('precise',{specification_text:undefined})),false);
 });
