@@ -679,16 +679,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <h2 style="color:#fdba74">Registry · Applications and services</h2>
           <p>Declarations and published metadata, not service access grants. Registry approval does not enable service access. Applications call independent services directly.</p>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
-            <button type="button" class="aka-action" onClick="{{ reloadContracts }}">Refresh registry</button>
-            <button type="button" class="aka-action" onClick="{{ goHub }}">Legacy Hub</button>
+            <button type="button" class="aka-action" onClick="{{ reloadContracts }}" disabled="{{ registryEditorLocked }}">Refresh registry</button>
+            <button type="button" class="aka-action" onClick="{{ goHub }}" disabled="{{ registryEditorLocked }}">Legacy Hub</button>
           </div>
         </div>
         <nav aria-label="Registry sections" style="display:flex;flex-wrap:wrap;gap:8px">
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsAppsTab }}" onClick="{{ showContractApps }}">Applications</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsServicesTab }}" onClick="{{ showContractServices }}">Services</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}">Contract library</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsManageTab }}" onClick="{{ showContractManage }}">Manage versions</button>
-          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}">Access requests</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsAppsTab }}" onClick="{{ showContractApps }}" disabled="{{ registryEditorLocked }}">Applications</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsServicesTab }}" onClick="{{ showContractServices }}" disabled="{{ registryEditorLocked }}">Services</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}" disabled="{{ registryEditorLocked }}">Contract library</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsManageTab }}" onClick="{{ showContractManage }}" disabled="{{ registryEditorLocked }}">Manage versions</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}" disabled="{{ registryEditorLocked }}">Access requests</button>
         </nav>
         <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
         <sc-if value="{{ registryActionHasNotice }}">
@@ -775,7 +775,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                     <h3>{{ service.name }}</h3>
                     <p>{{ service.service_key }} · {{ service.lifecycle }}</p>
                     <p>Maintainer: {{ service.maintainerLabel }}</p>
-                    <button type="button" class="aka-action" onClick="{{ service.select }}">View contract versions</button>
+                    <button type="button" class="aka-action" onClick="{{ service.select }}" disabled="{{ registryEditorLocked }}">View contract versions</button>
                     <details>
                       <summary>Service details</summary>
                       <p>Declared identity realms: {{ service.realmsLabel }}</p>
@@ -1579,7 +1579,9 @@ class Component extends DCLogic {
     if(this._registryDeferredRefresh||this._registryReconcile){
       const notice=this._registryReconcile?'Previous write was not confirmed. Reloading saved registry state; inspect it before starting another action.':'Reloading registry after connectivity changed.';
       this._registryReconcile=null;
-      this.setState({registryActionNotice:notice},()=>this.loadContracts());
+      this.setState({registryActionNotice:notice},()=>{
+        if(this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner))this.loadContracts();
+      });
     }
   }
   invalidateRegistration() {
@@ -1660,7 +1662,7 @@ class Component extends DCLogic {
   }
   openRegistration(kind,ticket,epoch) {
     if(!['app','service'].includes(kind) || !this.registrationCurrent(ticket,epoch) ||
-       !this.registrationReady(ticket) || !this.registryMayNavigate()) return;
+       !this.registrationReady(ticket) || !this.registryMayNavigate() || this.state.contractsTab!==(kind==='app'?'apps':'services')) return;
     if(this.registrationLimit(kind)) {
       this.setState({registrationMessage:'Registration unavailable: this directory has reached its 250-record display limit.',registrationError:true});return;
     }
@@ -1675,7 +1677,7 @@ class Component extends DCLogic {
     this.setState(s=>({registrationDraft:{...s.registrationDraft,[field]:value},registrationMessage:'',registrationError:false}));
   }
   cancelRegistration(ticket,epoch) {
-    if(!this.registrationCurrent(ticket,epoch) || this._registrationPending) return;
+    if(!this.registrationCurrent(ticket,epoch) || this.registryPending() || this.registryEditor()!=='registration') return;
     this.invalidateRegistration();
     this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false},()=>this.registryAfterCancel(ticket));
   }
@@ -1718,7 +1720,7 @@ class Component extends DCLogic {
     this.invalidateRegistration();
     const completedEpoch=this._registrationEpoch;
     this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:result.message,
-      registrationError:false,registryActionNotice:(this._registryDeferredRefresh||navigator.onLine===false)?result.message:'',contractsTab:kind==='app'?'apps':'services',contractsSearch:''},()=>{
+      registrationError:false,registryActionNotice:'',contractsTab:kind==='app'?'apps':'services',contractsSearch:''},()=>{
       if(this.registrationCurrent(ticket,completedEpoch))this.loadContracts();
     });
   }
@@ -1799,7 +1801,7 @@ class Component extends DCLogic {
     this.setState({accessTargetStatus:result.status,accessTargetMessage:result.message||'',accessVersions:result.status==='ready'?result.versions:[]});
   }
   cancelAccess(ticket,epoch) {
-    if(!this.accessCurrent(ticket,epoch)||this._accessPending)return;
+    if(!this.accessCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='request')return;
     ++this._accessEpoch; ++this._accessTargetRead;
     this.setState({accessEditor:null,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',accessMessage:'',accessError:false},()=>this.registryAfterCancel(ticket));
   }
@@ -1889,7 +1891,7 @@ class Component extends DCLogic {
     this.setState({managedEditor:{...editor,[field]:value},managedMessage:'',managedError:false});
   }
   cancelVersion(ticket,epoch) {
-    if(!this.managementCurrent(ticket,epoch)||this._managePending)return;
+    if(!this.managementCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='version')return;
     ++this._manageEpoch;
     this.setState({managedEditor:null,managedMessage:'',managedError:false},()=>this.registryAfterCancel(ticket));
   }
