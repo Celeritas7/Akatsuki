@@ -112,7 +112,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
 <sc-if value="{{ showApp }}" hint-placeholder-val="{{ true }}">
 <div data-screen-label="Akatsuki" style="position:relative; z-index:1; display:flex; min-height:100vh; align-items:stretch">
   <sc-if value="{{ navRail }}" hint-placeholder-val="{{ true }}">
-    <nav style="width:212px; flex:none; padding:28px 16px; display:flex; flex-direction:column; gap:28px; border-right:1px solid rgba(239,68,68,.25); background:linear-gradient(180deg, rgba(239,68,68,.06), rgba(18,18,26,0) 40%), var(--bg-secondary)">
+    <nav aria-label="Primary navigation" style="width:212px; flex:none; padding:28px 16px; display:flex; flex-direction:column; gap:28px; border-right:1px solid rgba(239,68,68,.25); background:linear-gradient(180deg, rgba(239,68,68,.06), rgba(18,18,26,0) 40%), var(--bg-secondary)">
       <div style="display:flex; align-items:center; gap:10px; padding:0 8px">
         <img src="assets/logo-moon-3a.png" alt="" aria-hidden="true" style="width:44px; height:44px; flex:none; margin:-5px">
         <div style="display:flex; flex-direction:column">
@@ -137,7 +137,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
       <button type="button" onClick="{{ openSettings }}" style="display:flex; align-items:center; justify-content:center; gap:10px; min-height:44px; padding:0 16px; border-radius:12px; font-family:'Outfit', system-ui, sans-serif; font-size:.95rem; font-weight:600; cursor:pointer; background:transparent; color:var(--text-secondary); border:1px solid var(--border-color)" style-hover="color:#f0f0f5; border-color:rgba(239,68,68,.45)">⚙️ Settings</button>
     </nav>
   </sc-if>
-  <main style="flex:1; min-width:0; max-width:1120px; padding: {{ mainPad }}; display:flex; flex-direction:column; gap:24px">
+  <main style="flex:1; min-width:0; max-width:1120px; box-sizing:border-box; padding: {{ mainPad }}; display:flex; flex-direction:column; gap:24px">
     <sc-if value="{{ mobile }}" hint-placeholder-val="{{ false }}">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:12px">
         <div style="display:flex; align-items:center; gap:10px; min-width:0">
@@ -188,7 +188,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
         </sc-if>
       </div>
       <sc-if value="{{ showLegacyHeader }}">
-      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap">
+      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; min-width:0; max-width:100%">
         <x-import component-from-global-scope="ScripturaDesignSystem_72b484.SegmentedControl" options="{{ viewerOptions }}" value="{{ viewAs }}" on-change="{{ setViewAs }}" accent="review" hint-size="auto,44px"></x-import>
         <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" accent="danger" icon="✍️" on-click="{{ toggleCompose }}" hint-size="auto,44px">{{ composeLabel }}</x-import>
       </div>
@@ -217,7 +217,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                 <sc-if value="{{ group.more }}"><p>More available in Reminders.</p></sc-if>
               </section>
             </sc-for>
-            <section class="aka-today-card"><h2>Completed today · {{ todayCompleted }}</h2><p>Completed occurrences, using this device's calendar day.</p></section>
+            <section class="aka-today-card"><h2>Completed today · {{ todayCompleted }}</h2><p>Completed occurrences, using this device's calendar day. Other reminder groups include future dates.</p></section>
           </div>
         </sc-if>
         <sc-if value="{{ isToday }}">
@@ -1782,7 +1782,7 @@ class Component extends DCLogic {
       }
       this.bumpAlly(viewerName, 'posts', 1);
       this.addPost({ squad: viewerName, kind: 'Claim', text: `Claims ${f.day} ${f.time}, ${f.dur} min, ${lockLabel}.${f.note ? ' ' + f.note : ''}`, sub: overlapsLock ? 'Auto-detected: inside Executive\'s hard lock. Added to the clash above.' : '' }, isAttacker);
-      this.setState({ compose: false, view: 'channel', form: { ...f, note: '' } });
+      this.setState({ compose: false, view: 'channel', dailyView: 'channel', form: { ...f, note: '' } });
     };
     const setF = (k) => (e) => this.setState(s => ({ form: { ...s.form, [k]: e.target.value } }));
 

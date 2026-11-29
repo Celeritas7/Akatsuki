@@ -39,6 +39,34 @@ test('display is bounded without silently losing counts',()=>{
   const groups=today.summarize(Array.from({length:7},(_,i)=>row(String(i),'pending')),0,now).groups;
   assert.equal(groups[0].count,7);assert.equal(groups[0].items.length,5);assert.equal(groups[0].more,true);
 });
+test('arrival rules never show their previous occurrence as a next scheduled time',()=>{
+  const records=[{...row('arrival','waiting_for_arrival'),next_show_at:'2020-01-01T10:00:00Z'},
+    {...row('condition','waiting_for_conditions'),next_show_at:'2020-01-02T10:00:00Z'},
+    {...row('paused','paused'),next_show_at:'2020-01-03T10:00:00Z'}];
+  const groups=today.summarize(records,0,now).groups;
+  assert.equal(groups.find(g=>g.key==='waiting_for_arrival').items[0].when,'On eligible arrival · No fixed time');
+  assert.equal(groups.find(g=>g.key==='waiting_for_conditions').items[0].when,'Waiting for matching time or place');
+  assert.equal(groups.find(g=>g.key==='paused').items[0].when,'Paused · Not actively scheduled');
+  assert(!JSON.stringify(groups).includes('2020'));
+});
+test('timed statuses label the current occurrence correctly and sort by valid time',()=>{
+  const records=[
+    {...row('later','scheduled'),next_show_at:'2026-12-01T10:00:00Z'},
+    {...row('bad','scheduled'),next_show_at:'not a date'},
+    {...row('first','scheduled'),next_show_at:'1970-01-01T00:00:00Z'},
+    {...row('due','pending'),next_show_at:'2026-11-29T10:00:00Z'},
+    {...row('snooze','snoozed'),next_show_at:'2026-11-29T14:00:00Z'}
+  ];
+  const groups=today.summarize(records,0,now).groups;
+  const upcoming=groups.find(g=>g.key==='scheduled').items;
+  assert.deepEqual(upcoming.map(r=>r.id),['first','later','bad']);
+  assert.match(upcoming[0].when,/^Scheduled for /);assert.equal(upcoming[2].when,'Time unavailable');
+  assert.match(groups.find(g=>g.key==='pending').items[0].when,/^Due since /);
+  assert.match(groups.find(g=>g.key==='snoozed').items[0].when,/^Snoozed until /);
+});
+test('oversized responses fail closed even with matching reported count',async()=>{
+  await assert.rejects(today.load(client(Array.from({length:501},(_,i)=>row(String(i),'scheduled'))),owner,now),/unavailable/);
+});
 const html=fs.readFileSync('index.html','utf8');
 const script=html.match(/<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/)[1];
 test('app logic parses and navigation preserves all existing sections',()=>{
@@ -50,6 +78,7 @@ test('app logic parses and navigation preserves all existing sections',()=>{
   const bottom=html.match(/<nav aria-label="Sections"[\s\S]*?<\/nav>/)[0];
   assert.equal((bottom.match(/class="aka-bottom-btn"/g)||[]).length,5);
   assert.match(script,/composeClaim: S.compose && isDaily/);
+  assert.match(script,/view: 'channel', dailyView: 'channel', form:/);
   assert.match(script,/goContracts:\(\)=>this\.selectView\('contracts'\)/);
   assert.match(script,/if\(view==='contracts'\) this\.loadContracts\(\)/);
   assert.match(fs.readFileSync('sw.js','utf8'),/akatsuki-today\.js/);
