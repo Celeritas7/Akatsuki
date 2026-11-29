@@ -81,6 +81,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
                 row.status=action==='approve'?'approved':'rejected';row.revision=2;row.decided_by=owner;row.decided_at='2026-11-29T02:00:00Z';row.decision_note=payload.note;
               }else return {error:{code:'55000'}};
             }
+            if(window.fixtureLoseRequestAck){window.fixtureLoseRequestAck=false;return {data:null,error:{code:'NETWORK_LOST'}};}
             return {data:{action,request_id,status:row.status,revision:row.revision}};
           }
           if(name==='akatsuki_contract_version_change_text'){
@@ -615,6 +616,62 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await guarded.getByText(/published · Revision 3/).waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS R2B real runtime: raw text save, exact editor/review/publication, duplicate rejection feedback, metadata-only fallback and management recovery');
+
+    // Review 2 correction closure: target the precise version published above.
+    // Exercise R2C rejection under the R2A editor lock, then reconcile an
+    // acknowledged-by-server but unconfirmed-by-client decision. The fixture
+    // checks the browser path; the separate SQL test checks actual transactions.
+    const closureMetadata=await page.evaluate(()=>window.fixtureRegistryMetadata());
+    await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
+    await access.getByRole('button',{name:'New access request'}).click();
+    await combos.nth(0).selectOption('protected-app');
+    await combos.nth(1).selectOption('new-service');
+    await combos.nth(2).selectOption('guarded-contract@1.0.0');
+    await scopes.fill('content.read');
+    const closureWriteBase=await page.evaluate(()=>fixtureWrites.length);
+    const blankNote='\t\n\u3000\u00a0\ufeff';
+    await purpose.fill(blankNote);
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    await access.getByText(/Enter a purpose \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await tabs.getByRole('button',{name:'Manage versions',exact:true}).isDisabled(),true);
+    assert.equal(await refreshRegistry.isDisabled(),true);
+    assert.equal(await purpose.inputValue(),blankNote);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),closureWriteBase);
+    await purpose.fill('\u3000Closure purpose 日本語\u00a0');
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    const closureCard=access.getByRole('article').filter({hasText:'Closure purpose 日本語'});
+    await closureCard.getByText('Status: requested · Revision 0',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastRequestPayload.purpose),'Closure purpose 日本語');
+    await closureCard.getByRole('button',{name:'Review request'}).click();
+    await note.fill('\u00a0Closure review मराठी\u3000');
+    await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
+    await closureCard.getByText('Status: reviewed · Revision 1',{exact:true}).waitFor();
+    await closureCard.getByRole('button',{name:'Approve in registry'}).click();
+    await note.fill(blankNote);
+    await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
+    await access.getByText(/Enter a review or decision note \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await note.inputValue(),blankNote);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),closureWriteBase+2);
+    const validDecision='\u3000Closure approval 日本語\u00a0';
+    await note.fill(validDecision);
+    await page.evaluate(()=>window.fixtureLoseRequestAck=true);
+    await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
+    await access.getByText(/Request action was not confirmed/).waitFor();
+    await protection.getByText(/The saved result must be checked/).waitFor();
+    assert.equal(await note.inputValue(),validDecision);
+    assert.equal(await requestForm.getByRole('button',{name:'Confirm registry approval'}).isDisabled(),true);
+    assert.equal(await tabs.getByRole('button',{name:'Contract library',exact:true}).isDisabled(),true);
+    await requestForm.getByRole('button',{name:'Cancel request action'}).click();
+    await closureCard.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
+    assert.equal(await closureCard.count(),1);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),closureWriteBase+3);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureRegistryMetadata()),closureMetadata);
+    await tabs.getByRole('button',{name:'Contract library',exact:true}).click();
+    await library.getByRole('combobox').selectOption('new-service');
+    await exactCard.getByText('Specification and digest',{exact:true}).click();
+    assert.equal(await exactCard.locator('pre').innerText(),exactSpec);
+    await fits('Review 2 correction closure');
+    console.log('PASS Review 2 correction closure: exact published target, invalid note retention, editor lock, lost decision acknowledgement reconciliation, no duplicate mutation or specification change');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
