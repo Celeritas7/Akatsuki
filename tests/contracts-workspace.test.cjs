@@ -177,3 +177,94 @@ test('A2A invalid draft, rejected RPC and directory limit fail clearly without l
   c.cancelRegistration(ticket,epoch);c.state.contractApps=Array.from({length:250},(_,i)=>app('key-'+i));
   c.openRegistration('app',c.accountTicket(),c._registrationEpoch);assert.equal(c.state.registrationDraft,null);assert.match(c.state.registrationMessage,/250-record/);
 });
+
+const managed=(key,overrides={})=>({...version('one','draft'),contract_key:key,revision:0,reviewed_at:null,reviewed_sha256:null,...overrides});
+test('A2B separates exact owner-managed versions from published discovery',async()=>{
+  const draft=managed('sample-v1');
+  const c=fixture({[versions]:{data:[draft],count:1}});
+  const api=Registry(c,{owner});
+  assert.equal((await api.listManagedContracts('one'))[0].lifecycle,'draft');
+  assert(c.calls.some(x=>x[0]===versions&&x[1]==='select'&&x[2].includes('reviewed_sha256')));
+  assert(!c.calls.some(x=>x[1]==='in'));
+  await assert.rejects(()=>api.listContracts('one'),e=>e.code==='AK_SCOPE');
+  assert.throws(()=>Registry(c).listManagedContracts('one'),/Owner/);
+  for(const wrong of [managed('sample-v1',{user_id:'owner-b'}),managed('sample-v1',{service_key:'other'}),managed('sample-v1',{revision:null})]){
+    await assert.rejects(()=>Registry(fixture({[versions]:{data:[wrong],count:1}}),{owner}).listManagedContracts('one'),e=>e.code==='AK_SCOPE');
+  }
+  const incomplete=await view.adapter(Registry).managedContracts(fixture({[versions]:{data:[draft],count:251}}),'one',owner);
+  assert.match(incomplete.message,/250-version limit/);
+  const missing=await view.adapter(Registry).managedContracts(fixture({[versions]:{data:null,error:{code:'42703'}}}),'one',owner);
+  assert.equal(missing.status,'unavailable');
+});
+test('A2B validates canonical version, object specification and action-specific fields',()=>{
+  const e={action:'create',key:'sample-v1',version:'1.0.0',spec:'{"resource":"words"}',revision:99,user_id:'other'};
+  assert.deepEqual(view.versionChange('one',e),{action:'create',service_key:'one',contract_key:'sample-v1',version:'1.0.0',expected_revision:null,specification:{resource:'words'}});
+  for(const change of [{key:'A'},{version:'01.0.0'},{version:'1.0.0-rc1'},{spec:'[]'},{spec:'bad JSON'},{spec:JSON.stringify({x:'界'.repeat(12000)})}]){
+    assert.throws(()=>view.versionChange('one',{...e,...change}));
+  }
+  assert.equal(view.versionChange('one',{...e,action:'publish',revision:2}).specification,null);
+  assert.throws(()=>view.versionChange('one',{...e,action:'publish',revision:null}),/revision/);
+  const draft=managed('sample-v1'),reviewed={...draft,reviewed_at:'2026-11-29T00:00:00Z',reviewed_sha256:'a'.repeat(64)};
+  assert.equal(view.allowedVersionAction('review',draft),true);
+  assert.equal(view.allowedVersionAction('publish',draft),false);
+  assert.equal(view.allowedVersionAction('publish',reviewed),true);
+  assert.equal(view.allowedVersionAction('save',reviewed),true);
+  assert.equal(view.allowedVersionAction('publish',reviewed,true),false);
+  assert.equal(view.allowedVersionAction('deprecate',{...reviewed,lifecycle:'published'},true),true);
+  assert.equal(view.allowedVersionAction('save',{...reviewed,lifecycle:'published'}),false);
+});
+test('A2B narrow lifecycle RPC validates acknowledgement and reports stale, duplicate and missing-schema errors',async()=>{
+  const calls=[];const change=view.versionChange('one',{action:'publish',key:'sample-v1',version:'1.0.0',revision:2});
+  let result={data:{action:'publish',service_key:'one',contract_key:'sample-v1',version:'1.0.0',revision:3,lifecycle:'published'}};
+  const c={from(){throw Error('No direct table DML')},rpc:async(name,args)=>{calls.push([name,args]);return result}};
+  const a=view.adapter(Registry);
+  assert.equal((await a.changeVersion(c,change,owner)).status,'ready');
+  assert.deepEqual(calls[0],['akatsuki_contract_version_change',{p_action:'publish',p_service_key:'one',p_contract_key:'sample-v1',p_version:'1.0.0',p_expected_revision:2,p_specification:null}]);
+  result={data:{...result.data,revision:4}};
+  assert.match((await a.changeVersion(c,change,owner)).message,/not confirmed/);
+  for(const [code,pattern] of [['40001',/changed/],['23505',/already exists/],['PGRST202',/not deployed/],['42501',/access denied/]]){
+    result={error:{code}};assert.match((await a.changeVersion(c,change,owner)).message,pattern);
+  }
+});
+function manageLogic(adapter,extraWindow={}){
+  const c=registrationLogic(adapter,extraWindow);
+  c.state.contractServices=[service('one'),service('two')];c.state.contractsTab='manage';
+  c.state.managedService='one';c.state.managedStatus='ready';c.state.managedRows=[managed('sample-v1')];
+  return c;
+}
+test('A2B stale service responses and account A-B-A lifecycle acknowledgements cannot repopulate management',async()=>{
+  const pending=[];let resolveWrite,refreshes=0;
+  const c=manageLogic({managedContracts:(_c,key)=>{refreshes++;return new Promise(resolve=>pending.push({key,resolve}));},
+    changeVersion:()=>new Promise(r=>resolveWrite=r)});
+  c.registrationClient=()=>({});
+  const a=c.selectManagedService('one',c.accountTicket(),c._manageEpoch);
+  const b=c.selectManagedService('two',c.accountTicket(),c._manageEpoch);
+  pending[1].resolve({status:'ready',contracts:[managed('sample-v2',{service_key:'two'})]});await b;
+  pending[0].resolve({status:'ready',contracts:[managed('sample-v1')]});await a;
+  assert.equal(c.state.managedService,'two');assert.equal(c.state.managedRows[0].contract_key,'sample-v2');
+  c.openVersion('review',c.state.managedRows[0],c.accountTicket(),c._manageEpoch);
+  const write=c.submitVersion(c.accountTicket(),c._manageEpoch);
+  c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+  c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
+  clearTimeout(c._contractsQueued);
+  resolveWrite({status:'ready',message:'old secret'});await write;
+  assert.equal(c.state.managedEditor,null);assert.equal(c.state.managedRows.length,0);assert.equal(c.state.managedMessage,'');assert.equal(refreshes,2);
+});
+test('A2B pins writes, locks duplicates, refreshes successful actions and preserves failed draft',async()=>{
+  let writes=0,resolve,tokenReader;
+  const c=manageLogic({changeVersion:async(client,change)=>{writes++;assert.equal(change.action,'save');assert.equal(await client.accessToken(),'token-a');return new Promise(r=>resolve=r)},
+    managedContracts:async()=>({status:'ready',contracts:[managed('sample-v1',{revision:1})]})},{
+    AKATSUKI_CONFIG:{SUPABASE_URL:'https://fixture.invalid',SUPABASE_ANON_KEY:'fixture'},
+    supabase:{createClient(_u,_k,options){tokenReader=options.accessToken;return {accessToken:tokenReader}}}
+  });
+  c.openVersion('save',c.state.managedRows[0],c.accountTicket(),c._manageEpoch);
+  const ticket=c.accountTicket(),epoch=c._manageEpoch;
+  c.editVersion('spec','[]',ticket,epoch);await c.submitVersion(ticket,epoch);assert.equal(writes,0);
+  c.editVersion('spec','{"resources":["new"]}',ticket,epoch);
+  const first=c.submitVersion(ticket,epoch);await c.submitVersion(ticket,epoch);assert.equal(writes,1);
+  await new Promise(r=>setImmediate(r));resolve({status:'error',message:'saved version changed'});await first;
+  assert.match(c.state.managedEditor.spec,/new/);assert.equal(c.state.managedBusy,false);
+  const second=c.submitVersion(ticket,epoch);await new Promise(r=>setImmediate(r));resolve({status:'ready',message:'Draft saved'});await second;
+  assert.equal(c.state.managedEditor,null);assert.equal(c.state.managedRows[0].revision,1);assert.match(c.state.managedMessage,/Draft saved/);
+  c.editVersion('spec','stale',ticket,epoch);assert.equal(c.state.managedEditor,null);
+});

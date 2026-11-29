@@ -13,8 +13,8 @@
       akatsuki_contract_services: 'user_id,service_key,name,lifecycle,maintainer,identity_realms,discovery_url,endpoint_url,updated_at',
       akatsuki_contract_versions: 'user_id,service_key,contract_key,version,lifecycle,specification,specification_sha256,published_at,deprecated_at'
     };
-    async function query(table, configure, validate = () => true) {
-      const q = owner ? client.from(table).select(columns[table], {count:'exact'}).eq('user_id',owner)
+    async function query(table, configure, validate = () => true, selectedColumns = columns[table]) {
+      const q = owner ? client.from(table).select(selectedColumns, {count:'exact'}).eq('user_id',owner)
         : client.from(table).select('*');
       const request = configure(q);
       const {data,error,count} = await (owner ? request.limit(250) : request);
@@ -41,6 +41,26 @@
       registerService: metadata => register('service',metadata),
       listApps: () => query('akatsuki_contract_apps',q => q.order('app_key')),
       listServices: () => query('akatsuki_contract_services',q => q.order('service_key')),
+      // Separate owner-only management read. Keep the discovery API unchanged.
+      listManagedContracts: serviceKey => {
+        if (!owner || typeof serviceKey!=='string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(serviceKey))
+          throw new Error('Owner and valid service key required');
+        return query('akatsuki_contract_versions',q=>q.eq('service_key',serviceKey).order('contract_key').order('version'),
+          row=>row.service_key===serviceKey && ['draft','published','deprecated','retired'].includes(row.lifecycle) &&
+            typeof row.contract_key==='string' && typeof row.version==='string' &&
+            Number.isInteger(row.revision) && row.revision>=0 &&
+            row.specification && typeof row.specification==='object' && !Array.isArray(row.specification),
+          columns.akatsuki_contract_versions+',revision,reviewed_at,reviewed_sha256');
+      },
+      changeVersion: async change => {
+        if (!owner) throw new Error('Owner required');
+        const {data,error}=await client.rpc('akatsuki_contract_version_change',{
+          p_action:change.action,p_service_key:change.service_key,p_contract_key:change.contract_key,
+          p_version:change.version,p_expected_revision:change.expected_revision,p_specification:change.specification
+        });
+        if(error)throw error;
+        return data;
+      },
       // Only published/deprecated versions are discoverable by consumers.
       listContracts: serviceKey => {
         if (typeof serviceKey !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(serviceKey))
