@@ -832,10 +832,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                       <p>Purpose: {{ accessEditor.purpose }}</p>
                       <p>Previous owner review: {{ accessEditor.review }}</p>
                       <p>{{ accessConfirmationText }}</p>
+                      <sc-if value="{{ accessIsApproval }}"><p role="status" class="aka-contract-note">{{ accessApprovalText }}</p></sc-if>
                       <label><span class="aka-contract-note">Review or decision note (required)</span><textarea class="aka-contract-field" rows="3" value="{{ accessEditor.note }}" onChange="{{ editAccessNote }}" disabled="{{ accessBusy }}"></textarea><small class="aka-contract-note">1–1000 characters after trimming whitespace.</small></label>
                     </sc-if>
                     <div style="display:flex;flex-wrap:wrap;gap:8px">
-                      <button type="button" class="aka-action primary" onClick="{{ submitAccess }}" disabled="{{ registrySubmitBlocked }}">{{ accessSubmitLabel }}</button>
+                      <button type="button" class="aka-action primary" onClick="{{ submitAccess }}" disabled="{{ accessSubmitBlocked }}">{{ accessSubmitLabel }}</button>
                       <button type="button" class="aka-action" onClick="{{ cancelAccess }}" disabled="{{ accessBusy }}">Cancel request action</button>
                     </div>
                   </section>
@@ -1940,8 +1941,29 @@ class Component extends DCLogic {
         summary:saved.app_key+' → '+saved.service_key+' · '+saved.contract_key+' v'+saved.version,
         scopes:saved.requested_scopes.join(' · '),purpose:saved.purpose,review:saved.review_note||'Not recorded'};
     }
-    ++this._accessEpoch;
-    this.setState({registryActionNotice:'',accessEditor:editor,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:''});
+    const current=++this._accessEpoch;
+    if(action==='approve')editor={...editor,approvalStatus:'loading',approvalMessage:'Checking current target eligibility…'};
+    this.setState({registryActionNotice:'',accessEditor:editor,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:''},()=>{
+      if(action==='approve')this.checkApprovalTarget(ticket,current);
+    });
+  }
+  async checkApprovalTarget(ticket,epoch) {
+    if(!this.accessCurrent(ticket,epoch)||!this.accessReady(ticket)||this.state.accessEditor?.action!=='approve')return;
+    const editor=this.state.accessEditor;
+    const saved=this.state.accessRows.find(r=>r.request_id===editor.id&&r.revision===editor.revision);
+    const app=saved&&this.state.contractApps.find(a=>a.app_key===saved.app_key);
+    const service=saved&&this.state.contractServices.find(s=>s.service_key===saved.service_key);
+    let result;
+    if(!app||!service||app.lifecycle==='retired'||service.lifecycle==='retired'){
+      result={status:'ineligible',message:'Application or service unavailable or retired. Approval is unavailable; cancel and reject instead.'};
+    }else{
+      try{
+        const client=this.registrationClient(this.state.session?.access_token);
+        result=await window.AkatsukiContractsView.adapter(window.AkatsukiContractRegistry).approvalTarget(client,saved,ticket.owner);
+      }catch{result={status:'unknown',message:'Target eligibility could not be verified. Cancel and retry the check.'};}
+    }
+    if(!this.accessCurrent(ticket,epoch)||this.state.accessEditor?.id!==editor.id||this.state.accessEditor?.action!=='approve')return;
+    this.setState(s=>({accessEditor:{...s.accessEditor,approvalStatus:result.status,approvalMessage:result.message}}));
   }
   editAccess(field,value,ticket,epoch) {
     if(!this.accessCurrent(ticket,epoch)||this._accessPending)return;
@@ -1975,6 +1997,7 @@ class Component extends DCLogic {
   async submitAccess(ticket,epoch) {
     if(!this.accessCurrent(ticket,epoch)||!this.accessReady(ticket)||!this.registryMaySubmit('request'))return;
     const view=window.AkatsukiContractsView,editor=this.state.accessEditor;
+    if(editor.action==='approve'&&editor.approvalStatus!=='eligible')return;
     let change;try{change=view.requestChange(editor);}catch(e){this.setState({accessMessage:e.message,accessError:true});return;}
     if(change.action==='submit'){
       if(this.state.accessRows.length>=250)return;
@@ -2749,6 +2772,8 @@ class Component extends DCLogic {
       contractsRequestsTab:S.contractsTab==='requests',showContractRequests:()=>this.setContractTab('requests'),
       accessReady,accessRows,accessBusy:S.accessBusy,accessEditor:accessEdit,accessEditorOpen:!!S.accessEditor,
       accessIsSubmit:accessEdit.action==='submit',accessIsDecision:!!S.accessEditor&&accessEdit.action!=='submit',
+      accessIsApproval:accessEdit.action==='approve',accessApprovalText:accessEdit.approvalMessage||'',
+      accessSubmitBlocked:registryPending||!!this._registryReconcile||navigator.onLine===false||(accessEdit.action==='approve'&&accessEdit.approvalStatus!=='eligible'),
       accessEditorTitle:accessLabels[accessEdit.action]||'Request action',accessSubmitLabel:S.accessBusy?'Submitting…':accessLabels[accessEdit.action]||'Submit',
       accessConfirmationText:accessEdit.action==='review'?'Review the requested metadata as registry owner. No access is granted.':
         accessEdit.action==='approve'?'Record approval of this exact request only. Service authorization remains independent.':
