@@ -183,8 +183,10 @@
   }
   function validDependency(row,service) {
     try{
-      if(row.service_key!==service||!Number.isInteger(row.revision)||row.revision<0)return false;
-      dependencyChange(dependencyEditor(row,service));return true;
+      if(row.service_key!==service||!Number.isInteger(row.revision)||row.revision<0||row.revision>=2147483647||
+        !validOperations(row.required_operations,1)||!validOperations(row.optional_operations))return false;
+      const m=dependencyChange(dependencyEditor(row,service)).metadata;
+      return ['app_key','service_key','contract_key','min_version','max_version','auth_mode','importance','offline_fallback','active'].every(k=>row[k]===m[k]);
     }catch{return false;}
   }
   function dependencyFailure(error) {
@@ -316,6 +318,15 @@
           const rows=await factory(client,{owner}).listContractMetadata(service);
           return {status:'ready',versions:rows.filter(row=>row.lifecycle==='published'&&versionKey.test(row.contract_key)&&versionNumber.test(row.version))};
         }catch(error){return {...requestFailure(error),versions:[]};}
+      },
+      async approvalTarget(client,saved,owner) {
+        if(!client||!saved||!owner)return {status:'unknown',message:'Target eligibility unavailable. Cancel and retry the check.'};
+        try {
+          const rows=await factory(client,{owner}).listContractMetadata(saved.service_key);
+          const target=rows.find(v=>v.contract_key===saved.contract_key&&v.version===saved.version);
+          return target?.lifecycle==='published'?{status:'eligible',message:'Target is currently published. The server will check eligibility again.'}:
+            {status:'ineligible',message:'Target is no longer published. Approval is unavailable; cancel and reject instead.'};
+        }catch{return {status:'unknown',message:'Target eligibility could not be verified. Cancel and retry the check.'};}
       },
       async changeRequest(client,change,owner) {
         if(!client||!owner)return requestFailure({code:'28000'});
