@@ -63,3 +63,4 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a2c.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-r2b.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-r2c.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-review-2-closure.sql
