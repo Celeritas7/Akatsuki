@@ -24,7 +24,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64)}]
       };
-      const session={user:{id:owner,email:'fixture@example.test'}};
+      const session={user:{id:owner,email:'fixture@example.test'},access_token:'fixture-token'};
       const client={
         auth:{getSession:async()=>({data:{session}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},
         rpc:async(name,args)=>{if(name!=='akatsuki_broadcast_feed')fixtureWrites.push(name);return {data:[],error:null}},
@@ -45,7 +45,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
           };return q;
         }
       };
-      window.supabase={createClient:()=>client};
+      window.supabase={createClient:(_url,_key,options)=>{
+        if(!options?.accessToken)return client;
+        return {...client,rpc:async(name,args)=>{
+          if(name!=='akatsuki_contract_register'||await options.accessToken()!=='fixture-token')throw Error('Unexpected registration RPC/token');
+          fixtureWrites.push(name);
+          if(window.fixtureRegistrationMissing)return {error:{code:'PGRST202'}};
+          const kind=args.p_kind,m=args.p_metadata,keyField=kind==='app'?'app_key':'service_key';
+          const rows=data[kind==='app'?'akatsuki_contract_apps':'akatsuki_contract_services'];
+          const duplicate=rows.some(row=>row[keyField]===m[keyField]);
+          if(!duplicate)rows.push({...m,user_id:owner,lifecycle:'proposed'});
+          return {data:{kind,key:m[keyField],status:duplicate?'already_registered':'created'}};
+        }};
+      }};
     })();`;
     // The deployed app runs on HTTPS; the reminder editor requires a secure-context UUID.
     const root=process.cwd(),origin='https://akatsuki.test';
@@ -148,7 +160,46 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await page.getByRole('button',{name:'Legacy Hub',exact:true}).click();
     await page.getByRole('heading',{name:'The hub',exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+    // A2A exercises the actual runtime and a fully synthetic registration RPC.
+    await page.evaluate(()=>window.fixtureMode='ready');
+    await page.setViewportSize({width:320,height:844});
+    await page.getByRole('button',{name:'Open Contracts',exact:true}).click();
+    await heading('Fixture App').waitFor();
+    await page.getByRole('button',{name:'Register application',exact:true}).click();
+    const form=page.getByRole('region',{name:'Metadata registration'});
+    await form.getByRole('heading',{name:'Register an application'}).waitFor();
+    const key=form.getByLabel('Stable key (required)'),name=form.getByLabel('Display name (required)');
+    const submit=form.getByRole('button',{name:'Submit registration'});
+    await submit.click();
+    await page.getByText(/Stable key must have/).waitFor();
+    assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+    await key.fill('new-app');await name.fill('New App');
+    await form.getByLabel(/Identity realm labels/).fill('Google\nLocal');
+    await form.getByLabel('Home URL (optional)').fill('https://example.test');
+    await form.getByLabel('Offline capability').selectOption('yes');
+    await fits('Registration 320');
+    await submit.click();
+    await page.getByText(/Registered new-app as proposed metadata/).waitFor();
+    await heading('New App').waitFor();
+    await page.getByRole('button',{name:'Register application',exact:true}).click();
+    await key.fill('new-app');await name.fill('Not a replacement');await submit.click();
+    await page.getByText(/existing entry was not changed/).waitFor();
+    await heading('New App').waitFor();
+    assert.equal(await heading('Not a replacement').count(),0);
+    await page.getByRole('navigation',{name:'Registry sections'}).getByRole('button',{name:'Services',exact:true}).click();
+    await page.getByRole('button',{name:'Register service',exact:true}).click();
+    await key.fill('new-service');await name.fill('New Service');
+    await form.getByLabel('Maintainer (optional)').fill('Fixture Team');
+    await form.getByLabel('Endpoint URL (optional)').fill('https://example.test/service');
+    await page.evaluate(()=>window.fixtureRegistrationMissing=true);
+    await submit.click();await page.getByText(/registration RPC or schema is not deployed/).waitFor();
+    assert.equal(await key.inputValue(),'new-service');
+    await page.evaluate(()=>window.fixtureRegistrationMissing=false);
+    await submit.click();await heading('New Service').waitFor();
+    assert.equal(await page.getByRole('region',{name:'Metadata registration'}).count(),0);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),4);
     assert.deepEqual(errors,[]);
+    console.log('PASS A2A real runtime: registration validation, app and service creation, duplicate protection, missing RPC retry, mobile fit');
     console.log('PASS UI-3 real runtime: mobile and desktop navigation, search, service versions, specification, missing-schema isolation, no registry writes');
     console.log('PASS UI-R1B real runtime: 320/390/820/1200px Today and Reminders, reminder shortcuts, settings, Daily continuity after claim, unavailable and recovered summary');
   } finally {await browser.close();}

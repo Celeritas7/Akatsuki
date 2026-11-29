@@ -50,8 +50,8 @@ test('directory and library filters do not mutate records or invent capabilities
   assert.match(view.versionRows([{...version('language'),specification:{x:'a'.repeat(65000)}}],'')[0].specificationLabel,/Preview truncated/);
 });
 const html=fs.readFileSync('index.html','utf8'),script=html.match(/<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/)[1];
-function logic(adapterOverride) {
-  const window={AkatsukiContractRegistry:Registry,AkatsukiContractsView:{...view,adapter:()=>adapterOverride}};
+function logic(adapterOverride,extraWindow={}) {
+  const window={AkatsukiContractRegistry:Registry,AkatsukiContractsView:{...view,adapter:()=>adapterOverride},...extraWindow};
   const Component=new vm.Script(script+'\nComponent').runInNewContext({DCLogic:class{setState(p,cb){this.state={...this.state,...(typeof p==='function'?p(this.state):p)};if(cb)cb()}},window,navigator:{onLine:true},clearTimeout,setTimeout});
   const c=new Component();c.sb={};c.state.session={user:{id:owner}};c._contractsOwner=owner;return c;
 }
@@ -87,4 +87,93 @@ test('rapid service changes, refresh and unregistered selections fail closed',as
   assert.equal(c.state.contractVersions.length,0);
   pending[3].resolve({status:'ready',contracts:[version('one')]});await new Promise(r=>setImmediate(r));
   assert.equal(c.state.contractVersions.length,1);
+});
+
+test('A2A strict registration metadata matches A1B allowlists and validates inputs',()=>{
+  const app=view.registrationMetadata('app',{key:'app-1',name:' Example ',realms:'Google\nLocal',offline_capable:true,
+    home_url:'https://example.test/home',owner:'other',lifecycle:'active',endpoint_url:'https://ignored.test'});
+  assert.deepEqual(app,{app_key:'app-1',name:'Example',identity_realms:['Google','Local'],offline_capable:true,home_url:'https://example.test/home'});
+  assert.deepEqual(view.registrationMetadata('service',{key:'svc-1',name:'Service',maintainer:'Team',discovery_url:'https://example.test'}),{
+    service_key:'svc-1',name:'Service',identity_realms:[],maintainer:'Team',discovery_url:'https://example.test'});
+  for(const change of [{key:'A'},{key:'A-1'},{name:' '},{home_url:'http://example.test'},{home_url:'https://name:password@example.test'},
+    {realms:'a\n'.repeat(17)},{realms:'x'.repeat(101)},{name:'x'.repeat(121)},{home_url:'https://'+ 'x'.repeat(500)}]) {
+    assert.throws(()=>view.registrationMetadata('app',{key:'ok',name:'App',...change}));
+  }
+  assert.throws(()=>view.registrationMetadata('app',{key:'ok',name:'App',realms:Array(16).fill('界'.repeat(100)).join('\n')}),/too large/);
+});
+test('A2A uses the existing RPC, validates acknowledgement, preserves duplicates and distinguishes missing RPC',async()=>{
+  const calls=[];let result={data:{kind:'app',key:'app-1',status:'created'}};
+  const client={from(){throw Error('registration must not write tables')},rpc:async(name,args)=>{calls.push([name,args]);return result}};
+  const a=view.adapter(Registry),metadata={app_key:'app-1',name:'App'};
+  assert.equal((await a.register(client,'app',metadata,owner)).status,'created');
+  assert.deepEqual(calls[0],['akatsuki_contract_register',{p_kind:'app',p_metadata:metadata}]);
+  result={data:{kind:'app',key:'app-1',status:'already_registered'}};
+  assert.match((await a.register(client,'app',metadata,owner)).message,/not changed/);
+  result={data:{kind:'service',key:'app-1',status:'created'}};
+  assert.match((await a.register(client,'app',metadata,owner)).message,/not confirmed/);
+  result={error:{code:'PGRST202'}};
+  assert.match((await a.register(client,'app',metadata,owner)).message,/not deployed/);
+  result={error:{code:'42501'}};
+  assert.match((await a.register(client,'app',metadata,owner)).message,/access denied/);
+  result={error:{code:'22023'}};
+  assert.match((await a.register(client,'app',metadata,owner)).message,/rejected/);
+});
+function registrationLogic(adapter,extraWindow={}) {
+  const c=logic(adapter,extraWindow);c._accountOwner=owner;c.state.session={user:{id:owner},access_token:'token-a'};
+  Object.assign(c.state,{view:'contracts',contractsDataOwner:owner,contractsStatus:'ready'});
+  return c;
+}
+function beginRegistration(c,kind='app') {
+  c.openRegistration(kind,c.accountTicket(),c._registrationEpoch);
+  const ticket=c.accountTicket(),epoch=c._registrationEpoch;
+  c.editRegistration('key','app-1',ticket,epoch);
+  c.editRegistration('name','App',ticket,epoch);
+  return [ticket,epoch];
+}
+test('A2A pins original token, locks double submissions, refreshes after duplicate and drops stale form handlers',async()=>{
+  let resolve,created=0,refreshes=0,tokenReader;
+  const c=registrationLogic({
+    register:async(client,kind,metadata,actualOwner)=>{created++;assert.equal(kind,'app');assert.equal(metadata.app_key,'app-1');assert.equal(actualOwner,owner);assert.equal(await client.accessToken(),'token-a');return new Promise(r=>resolve=r)},
+    load:async()=>{refreshes++;return {status:'ready',apps:[app('app-1')],services:[]}}
+  },{AKATSUKI_CONFIG:{SUPABASE_URL:'https://fixture.invalid',SUPABASE_ANON_KEY:'fixture'},
+    supabase:{createClient(_url,_key,options){tokenReader=options.accessToken;assert.equal(options.auth.persistSession,false);return {accessToken:tokenReader}}}});
+  const [ticket,epoch]=beginRegistration(c);
+  const first=c.submitRegistration(ticket,epoch);
+  await c.submitRegistration(ticket,epoch);
+  assert.equal(created,1);assert.equal(c.state.registrationBusy,true);
+  c.state.session.access_token='new-token';assert.equal(await tokenReader(),'token-a');
+  await new Promise(r=>setImmediate(r));resolve({status:'already_registered',message:'Existing entry unchanged'});
+  await first;await new Promise(r=>setImmediate(r));
+  assert.equal(refreshes,1);assert.equal(c.state.registrationDraft,null);assert.equal(c.state.contractApps[0].app_key,'app-1');
+  assert.match(c.state.registrationMessage,/unchanged/);
+  c.editRegistration('key','stale',ticket,epoch);assert.equal(c.state.registrationDraft,null);
+});
+test('A2A stale account and view responses cannot show feedback or refresh another account',async()=>{
+  for(const switchAccount of [false,true]){
+    let resolve,refreshes=0;
+    const c=registrationLogic({register:()=>new Promise(r=>resolve=r),load:async()=>{refreshes++;return {status:'ready',apps:[],services:[]}}});
+    c.registrationClient=()=>({});const [ticket,epoch]=beginRegistration(c);
+    const pending=c.submitRegistration(ticket,epoch);
+    if(switchAccount){
+      c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+      c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
+      clearTimeout(c._contractsQueued);
+    }else c.selectView('hub');
+    resolve({status:'created',message:'old secret'});await pending;
+    assert.equal(c.state.registrationDraft,null);assert.equal(c.state.registrationMessage,'');assert.equal(refreshes,0);
+    c.openRegistration('app',ticket,epoch);assert.equal(c.state.registrationDraft,null);
+  }
+});
+test('A2A invalid draft, rejected RPC and directory limit fail clearly without losing editable fields',async()=>{
+  let calls=0;
+  const c=registrationLogic({register:async()=>{calls++;return {status:'error',message:'Registration unavailable'}}});
+  c.registrationClient=()=>({});
+  const [ticket,epoch]=beginRegistration(c,'service');
+  c.editRegistration('key','INVALID',ticket,epoch);await c.submitRegistration(ticket,epoch);
+  assert.equal(calls,0);assert.match(c.state.registrationMessage,/Stable key/);
+  c.editRegistration('key','svc-1',ticket,epoch);await c.submitRegistration(ticket,epoch);
+  assert.equal(calls,1);assert.equal(c.state.registrationBusy,false);assert.equal(c.state.registrationDraft.key,'svc-1');
+  assert.match(c.state.registrationMessage,/unavailable/);
+  c.cancelRegistration(ticket,epoch);c.state.contractApps=Array.from({length:250},(_,i)=>app('key-'+i));
+  c.openRegistration('app',c.accountTicket(),c._registrationEpoch);assert.equal(c.state.registrationDraft,null);assert.match(c.state.registrationMessage,/250-record/);
 });
