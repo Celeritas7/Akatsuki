@@ -240,7 +240,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await card.getByRole('button',{name:'Publish reviewed version'}).count(),0);
     await tabs.getByRole('button',{name:'Contract library'}).click();
     const library=page.getByRole('region',{name:'Published contract library'});
-    await library.getByLabel('Service',{exact:true}).selectOption('new-service');
+    await library.getByRole('combobox').selectOption('new-service');
     await library.getByText('No published or deprecated versions for this service.').waitFor();
     await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
     await manager.getByLabel('Manage service').selectOption('new-service');
@@ -269,7 +269,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await card.getByText(/deprecated · Revision 5/).waitFor();
     await tabs.getByRole('button',{name:'Contract library'}).click();
     // Re-select if required; published discovery must show the final deprecated state.
-    await library.getByLabel('Service',{exact:true}).selectOption('new-service');
+    await library.getByRole('combobox').selectOption('new-service');
     await library.getByText('Lifecycle: deprecated',{exact:true}).waitFor();
     await library.getByText('Specification and digest',{exact:true}).click();
     await library.getByText(/updated/).waitFor();
