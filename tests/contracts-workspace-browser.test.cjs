@@ -47,7 +47,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       };
       window.supabase={createClient:()=>client};
     })();`;
-    const root=process.cwd(),origin='http://akatsuki.test';
+    // The deployed app runs on HTTPS; the reminder editor requires a secure-context UUID.
+    const root=process.cwd(),origin='https://akatsuki.test';
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.hostname==='cdn.jsdelivr.net'&&url.pathname.includes('supabase-js'))return route.fulfill({contentType:'application/javascript',body:fake});
@@ -58,6 +59,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       return route.fulfill({path:file});
     });
     await page.goto(origin+'/');
+    assert.equal(await page.evaluate(()=>window.isSecureContext && typeof crypto.randomUUID==='function'),true,'fixture must provide secure-context UUIDs');
     await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
     const bottom=page.getByRole('navigation',{name:'Sections',exact:true});
     const daily=page.getByRole('navigation',{name:'Daily sections',exact:true});
