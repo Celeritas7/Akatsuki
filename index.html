@@ -54,6 +54,15 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     .aka-today-card { background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-xl);padding:16px;min-width:0;overflow-wrap:anywhere; }
     .aka-today-card h2 { margin:0 0 10px;font-size:1rem; }
     .aka-today-card p { margin:8px 0;color:var(--text-secondary);font-size:.9rem; }
+    .aka-contract-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px;}
+    .aka-contract-card {background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-xl);padding:16px;min-width:0;overflow-wrap:anywhere;}
+    .aka-contract-card h2,.aka-contract-card h3 {margin:0 0 8px;font-size:1rem;}
+    .aka-contract-card p {margin:6px 0;color:var(--text-secondary);font-size:.85rem;line-height:1.5;}
+    .aka-contract-card details {margin-top:10px;}
+    .aka-contract-card summary {min-height:44px;display:list-item;cursor:pointer;align-content:center;color:#fdba74;}
+    .aka-contract-field {font:inherit;color:var(--text-primary);background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:10px;padding:10px 12px;min-height:44px;min-width:0;width:100%;box-sizing:border-box;}
+    .aka-contract-spec {white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;padding:10px;background:var(--bg-primary);border-radius:10px;font-size:.8rem;}
+    .aka-contract-note {font-size:.9rem;color:var(--text-secondary);line-height:1.5;}
     .aka-bottom-btn { flex:1;min-width:0;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:transparent;border:none;color:var(--text-secondary);font:600 .70rem 'Outfit',system-ui,sans-serif;cursor:pointer;padding:3px 0; }
     .aka-bottom-btn[aria-current="page"] { color:#fb923c; }
     .aka-bottom-btn:focus-visible { outline:2px solid #fb923c;outline-offset:-3px; }
@@ -664,53 +673,128 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
       </div>
     </sc-if>
 
+    <sc-if value="{{ isContracts }}">
+      <section id="contracts-registry" aria-label="Contracts workspace" style="display:flex;flex-direction:column;gap:14px">
+        <div class="aka-contract-card" style="border-color:rgba(249,115,22,.35)">
+          <h2 style="color:#fdba74">Registry · Read-only</h2>
+          <p>Declarations and published metadata, not service access grants. Registry approval does not enable service access. Applications call independent services directly.</p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+            <button type="button" class="aka-action" onClick="{{ reloadContracts }}">Refresh registry</button>
+            <button type="button" class="aka-action" onClick="{{ goHub }}">Legacy Hub</button>
+          </div>
+        </div>
+        <nav aria-label="Registry sections" style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsAppsTab }}" onClick="{{ showContractApps }}">Applications</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsServicesTab }}" onClick="{{ showContractServices }}">Services</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}">Contract library</button>
+        </nav>
+        <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
+        <sc-if value="{{ contractsReady }}">
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+            <label style="display:flex;flex-direction:column;gap:5px;flex:1 1 220px;min-width:0">
+              <span class="aka-contract-note">{{ contractsSearchLabel }}</span>
+              <input type="search" class="aka-contract-field" value="{{ contractsSearch }}" onChange="{{ setContractsSearch }}" placeholder="Search by name, key or lifecycle">
+            </label>
+            <button type="button" class="aka-action" onClick="{{ clearContractsSearch }}">Clear search</button>
+          </div>
+          <sc-if value="{{ contractsAppsTab }}">
+            <section aria-label="Registered applications" style="display:flex;flex-direction:column;gap:10px">
+              <h2 style="margin:0;font-size:1.05rem">Applications · {{ contractsAppCount }}</h2>
+              <sc-if value="{{ contractsNoApps }}"><p class="aka-contract-note">{{ contractsAppsEmptyText }}</p></sc-if>
+              <div class="aka-contract-grid">
+                <sc-for list="{{ contractApps }}" as="app">
+                  <article class="aka-contract-card">
+                    <h3>{{ app.name }}</h3>
+                    <p>{{ app.app_key }} · {{ app.lifecycle }}</p>
+                    <p>{{ app.offlineLabel }}</p>
+                    <details>
+                      <summary>Application details</summary>
+                      <p>Declared identity realms: {{ app.realmsLabel }}</p>
+                      <p>Repository: {{ app.repositoryLabel }}</p>
+                      <p>Home: {{ app.homeLabel }}</p>
+                      <p>Legacy Hub reference: {{ app.legacyLabel }}</p>
+                      <p>Updated: {{ app.updatedLabel }}</p>
+                    </details>
+                  </article>
+                </sc-for>
+              </div>
+            </section>
+          </sc-if>
+          <sc-if value="{{ contractsServicesTab }}">
+            <section aria-label="Registered services" style="display:flex;flex-direction:column;gap:10px">
+              <h2 style="margin:0;font-size:1.05rem">Services · {{ contractsServiceCount }}</h2>
+              <sc-if value="{{ contractsNoServices }}"><p class="aka-contract-note">{{ contractsServicesEmptyText }}</p></sc-if>
+              <div class="aka-contract-grid">
+                <sc-for list="{{ contractServices }}" as="service">
+                  <article class="aka-contract-card">
+                    <h3>{{ service.name }}</h3>
+                    <p>{{ service.service_key }} · {{ service.lifecycle }}</p>
+                    <p>Maintainer: {{ service.maintainerLabel }}</p>
+                    <button type="button" class="aka-action" onClick="{{ service.select }}">View contract versions</button>
+                    <details>
+                      <summary>Service details</summary>
+                      <p>Declared identity realms: {{ service.realmsLabel }}</p>
+                      <p>Discovery: {{ service.discoveryLabel }}</p>
+                      <p>Endpoint: {{ service.endpointLabel }}</p>
+                      <p>Updated: {{ service.updatedLabel }}</p>
+                    </details>
+                  </article>
+                </sc-for>
+              </div>
+            </section>
+          </sc-if>
+          <sc-if value="{{ contractsLibraryTab }}">
+            <section aria-label="Published contract library" style="display:flex;flex-direction:column;gap:12px">
+              <h2 style="margin:0;font-size:1.05rem">Contract library</h2>
+              <p class="aka-contract-note" style="margin:0">Published and deprecated versions only. Draft and retired versions are not included in discovery.</p>
+              <label style="display:flex;flex-direction:column;gap:5px">
+                <span class="aka-contract-note">Service</span>
+                <select class="aka-contract-field" value="{{ selectedContractService }}" onChange="{{ changeContractService }}">
+                  <option value="">Choose a registered service</option>
+                  <sc-for list="{{ contractServiceOptions }}" as="service">
+                    <option value="{{ service.service_key }}">{{ service.name }} · {{ service.service_key }}</option>
+                  </sc-for>
+                </select>
+              </label>
+              <div role="status" aria-live="polite" class="aka-contract-note">{{ contractVersionsStatus }}</div>
+              <sc-if value="{{ contractVersionsReady }}">
+                <sc-for list="{{ contractVersions }}" as="version">
+                  <article class="aka-contract-card">
+                    <h3>{{ version.contract_key }} · v{{ version.version }}</h3>
+                    <p>Lifecycle: {{ version.lifecycle }}</p>
+                    <p>Published: {{ version.publishedLabel }}</p>
+                    <p>Deprecated: {{ version.deprecatedLabel }}</p>
+                    <details>
+                      <summary>Specification and digest</summary>
+                      <p>Recorded SHA-256: {{ version.digestLabel }}</p>
+                      <pre class="aka-contract-spec">{{ version.specificationLabel }}</pre>
+                    </details>
+                  </article>
+                </sc-for>
+              </sc-if>
+            </section>
+          </sc-if>
+        </sc-if>
+        <section aria-label="Planned contract functionality" style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
+          <h2 style="font-size:1rem;margin:0">Planned functionality</h2>
+          <p class="aka-contract-note" style="margin:0">Not implemented yet. No actions or status counts are shown for these features.</p>
+          <div class="aka-contract-grid">
+            <article class="aka-contract-card"><h3>Access requests</h3><p>A2C · Review and approval workflow</p></article>
+            <article class="aka-contract-card"><h3>Dependencies</h3><p>A3A · Compatibility and impact</p></article>
+            <article class="aka-contract-card"><h3>Integration health</h3><p>A3B · Reported status and freshness</p></article>
+            <article class="aka-contract-card"><h3>Activity history</h3><p>A3C · Registry activity and changes</p></article>
+          </div>
+          <p class="aka-contract-note">App/service registration and contract creation/publication will be introduced in A2A and A2B.</p>
+        </section>
+      </section>
+    </sc-if>
+
     <sc-if value="{{ isHub }}" hint-placeholder-val="{{ false }}">
       <div style="display:flex; flex-direction:column; gap:22px">
-        <section id="contracts-registry" aria-label="Contracts registry" style="display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid rgba(249,115,22,.35); border-radius:var(--radius-xl); background:var(--bg-card)">
-          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px">
-            <div style="display:flex; flex-direction:column; gap:4px">
-              <strong style="color:#fb923c; font-size:1rem">📜 Contracts registry</strong>
-              <span style="font-size:.8rem; color:var(--text-secondary)">A1C · Registered apps, services and published versions · read-only</span>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap">
-              <button type="button" onClick="{{ toggleContracts }}" style="min-height:44px; padding:8px 14px; border-radius:10px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); cursor:pointer">{{ contractsToggleLabel }}</button>
-              <sc-if value="{{ contractsExpanded }}"><button type="button" onClick="{{ reloadContracts }}" style="min-height:44px; padding:8px 14px; border-radius:10px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); cursor:pointer">Refresh</button></sc-if>
-            </div>
-          </div>
-          <sc-if value="{{ contractsExpanded }}">
-            <div role="status" aria-live="polite" style="font-size:.86rem; color:{{ contractsStatusColor }}">{{ contractsStatusText }}</div>
-            <sc-if value="{{ contractsReady }}">
-              <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:14px">
-                <div style="display:flex; flex-direction:column; gap:8px">
-                  <strong>Apps · {{ contractsAppCount }}</strong>
-                  <sc-if value="{{ contractsNoApps }}"><span style="color:var(--text-secondary); font-size:.85rem">No apps registered yet.</span></sc-if>
-                  <sc-for list="{{ contractApps }}" as="app">
-                    <div style="padding:12px; border-radius:10px; border:1px solid var(--border-color); background:var(--bg-secondary); display:flex; flex-direction:column; gap:4px">
-                      <strong>{{ app.name }}</strong><span style="font-size:.8rem; color:var(--text-secondary); overflow-wrap:anywhere">{{ app.app_key }} · {{ app.lifecycle }} · {{ app.offlineLabel }}</span>
-                    </div>
-                  </sc-for>
-                </div>
-                <div style="display:flex; flex-direction:column; gap:8px">
-                  <strong>Services · {{ contractsServiceCount }}</strong>
-                  <sc-if value="{{ contractsNoServices }}"><span style="color:var(--text-secondary); font-size:.85rem">No services registered yet.</span></sc-if>
-                  <sc-for list="{{ contractServices }}" as="service">
-                    <button type="button" onClick="{{ service.select }}" style="text-align:left; padding:12px; border-radius:10px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); cursor:pointer; display:flex; flex-direction:column; gap:4px; min-height:54px">
-                      <strong>{{ service.name }}</strong><span style="font-size:.8rem; color:var(--text-secondary); overflow-wrap:anywhere">{{ service.service_key }} · {{ service.lifecycle }} · View versions</span>
-                    </button>
-                  </sc-for>
-                </div>
-              </div>
-              <sc-if value="{{ contractsServiceSelected }}">
-                <div style="border-top:1px solid var(--border-color); padding-top:12px; display:flex; flex-direction:column; gap:8px">
-                  <strong>Published contracts · {{ selectedContractService }}</strong>
-                  <span role="status" aria-live="polite" style="color:var(--text-secondary); font-size:.85rem">{{ contractVersionsStatus }}</span>
-                  <sc-for list="{{ contractVersions }}" as="version">
-                    <div style="padding:10px 12px; border-radius:10px; background:var(--bg-secondary); border:1px solid var(--border-color)">{{ version.contract_key }} · v{{ version.version }} · {{ version.lifecycle }}</div>
-                  </sc-for>
-                </div>
-              </sc-if>
-            </sc-if>
-          </sc-if>
+        <section aria-label="Contract registry shortcut" class="aka-contract-card">
+          <h2>📜 Contracts registry</h2>
+          <p>Manage independent application and service metadata in the dedicated Contracts workspace. Legacy Hub cards, routes and permissions remain separate.</p>
+          <button type="button" class="aka-action" onClick="{{ goContracts }}">Open Contracts</button>
         </section>
         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 16px; border-radius:var(--radius-xl); background:var(--bg-card); border:1px solid {{ liveBorder }}">
           <span style="display:flex; align-items:center; gap:8px; font-size:.85rem; font-weight:600; color: {{ liveColor }}; white-space:nowrap"><span style="width:8px; height:8px; border-radius:50%; background: {{ liveColor }}; box-shadow: 0 0 10px {{ liveColor }}"></span>{{ liveLabel }}</span>
@@ -1087,7 +1171,8 @@ class Component extends DCLogic {
       if (oauthErr) history.replaceState(null, '', location.pathname);
       this.setState({ session: session || null, authChecked: true, authMsg: oauthErr ? 'Sign-in failed: ' + oauthErr.replace(/\+/g, ' ') : '' });
       this.resetToday(session);
-      this.sb.auth.onAuthStateChange((_e, s) => { this.setState({ session: s || null }); this.resetToday(s); if (s) { this.loadLive(); if (this.state.contractsExpanded) this.loadContracts(); } else { this.locStop(false); this._contractsRequest++; this.setState({ live: null, contractsStatus: 'signed-out', contractApps: [], contractServices: [], contractVersions: [], contractServiceKey: '' }); } });
+      this.resetContracts(session);
+      this.sb.auth.onAuthStateChange((_e, s) => { this.setState({ session: s || null }); this.resetToday(s); this.resetContracts(s); if (s) { this.loadLive(); } else { this.locStop(false); this.setState({ live: null }); } });
       if (session) await this.loadLive();
     } catch (e) { this.setState({ authChecked: true, authMsg: 'Could not reach Supabase: ' + e.message }); }
   }
@@ -1179,38 +1264,87 @@ class Component extends DCLogic {
     const panel=this.ensureReminderPanel();
     if(panel) newTask ? panel.openNew() : panel.open();
   }
-  selectView(view,contracts=false) {
-    const next={view,compose:false,contractsShortcut:contracts};
+  selectView(view) {
+    const next={view,compose:false};
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
-    if(contracts) next.contractsExpanded=true;
+    if(this.state.view==='contracts' && view!=='contracts') {
+      ++this._contractsRequest; ++this._versionsRequest;
+      Object.assign(next,this.emptyContracts('idle'));
+    }
     this.setState(next,()=>{
-      if(contracts) {this.loadContracts();document.getElementById('contracts-registry')?.scrollIntoView({block:'start'});}
+      if(view==='contracts') this.loadContracts();
       if(['today','reminders'].includes(view)) this.loadToday();
     });
   }
+  _contractsOwner = null;
   _contractsRequest = 0;
+  _versionsRequest = 0;
+  _contractsStopped = false;
+  emptyContracts(status='idle') {
+    return {contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
+      contractServiceKey:'',contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',
+      contractsTab:'apps',contractsSearch:''};
+  }
+  resetContracts(session) {
+    const owner=session?.user?.id||null;
+    if(owner===this._contractsOwner) return;
+    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest;
+    clearTimeout(this._contractsQueued);
+    this.setState(this.emptyContracts(owner?'idle':'signed-out'));
+    if(owner && this.state.view==='contracts') this._contractsQueued=setTimeout(()=>this.loadContracts(),0);
+  }
+  contractsCurrent(owner) {
+    return !this._contractsStopped && !!owner && owner===this._contractsOwner &&
+      owner===this.state.session?.user?.id && this.state.view==='contracts';
+  }
   async loadContracts() {
-    const request = ++this._contractsRequest;
-    if (!this.sb || !this.state.session || !window.AkatsukiContractRegistry || !window.AkatsukiContractsView) {
-      this.setState({ contractsStatus: 'signed-out', contractApps: [], contractServices: [], contractVersions: [], contractServiceKey: '' }); return;
+    if(this._contractsStopped || this.state.view!=='contracts') return;
+    const request=++this._contractsRequest; ++this._versionsRequest;
+    const owner=this.state.session?.user?.id||null;
+    const priorService=this.state.contractsDataOwner===owner?this.state.contractServiceKey:'';
+    const blank={contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
+      contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',contractsMessage:''};
+    if(!owner || !this.sb || owner!==this._contractsOwner) {
+      this.setState({...blank,contractsStatus:'signed-out'}); return;
     }
-    this.setState({ contractsStatus: 'loading', contractApps: [], contractServices: [], contractVersions: [], contractServiceKey: '' });
-    const result = await window.AkatsukiContractsView.adapter(window.AkatsukiContractRegistry).load(this.sb);
-    if (request !== this._contractsRequest) return;
-    this.setState({ contractsStatus: result.status, contractsMessage: result.message || '', contractApps: result.apps, contractServices: result.services });
+    if(navigator.onLine===false || !window.AkatsukiContractRegistry || !window.AkatsukiContractsView) {
+      this.setState({...blank,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
+    }
+    this.setState({...blank,contractsStatus:'loading'});
+    let result;
+    try { result=await window.AkatsukiContractsView.adapter(window.AkatsukiContractRegistry).load(this.sb,owner); }
+    catch(e) { result={...window.AkatsukiContractsView.classify(e),apps:[],services:[]}; }
+    if(request!==this._contractsRequest || !this.contractsCurrent(owner)) return;
+    const ready=result.status==='ready';
+    this.setState({contractsStatus:result.status,contractsMessage:result.message||'',contractsDataOwner:ready?owner:null,
+      contractApps:ready?result.apps:[],contractServices:ready?result.services:[]},()=>{
+      if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorService &&
+        this.state.contractsTab==='library' && result.services.some(s=>s.service_key===priorService)) this.selectContractService(priorService);
+    });
+  }
+  setContractTab(tab) {
+    if(!['apps','services','library'].includes(tab)) return;
+    if(this.state.contractsTab!==tab) this.setState({contractsTab:tab,contractsSearch:''});
   }
   async selectContractService(serviceKey) {
-    const request = ++this._contractsRequest;
-    this.setState({ contractServiceKey: serviceKey, contractVersionsStatus: 'loading', contractVersions: [] });
-    const result = await window.AkatsukiContractsView.adapter(window.AkatsukiContractRegistry).contracts(this.sb, serviceKey);
-    if (request !== this._contractsRequest) return;
-    this.setState({ contractVersionsStatus: result.status, contractVersionsMessage: result.message || '', contractVersions: result.contracts });
-  }
-  toggleContracts() {
-    const next = !this.state.contractsExpanded;
-    this.setState({ contractsExpanded: next });
-    if (next) this.loadContracts();
-    else this._contractsRequest++;
+    const owner=this.state.session?.user?.id||null;
+    if(!this.contractsCurrent(owner)||this.state.contractsDataOwner!==owner||this.state.contractsStatus!=='ready') return;
+    const request=++this._versionsRequest;
+    const registered=this.state.contractServices.some(s=>s.service_key===serviceKey);
+    const next={contractServiceKey:registered?serviceKey:'',contractVersions:[],contractVersionsStatus:registered?'loading':'idle',contractVersionsMessage:''};
+    if(this.state.contractsTab!=='library') Object.assign(next,{contractsTab:'library',contractsSearch:''});
+    this.setState(next);
+    if(!registered) return;
+    if(navigator.onLine===false) {
+      this.setState({contractVersionsStatus:'unavailable',contractVersionsMessage:'Registry unavailable. Connect and refresh.'});return;
+    }
+    let result;
+    try { result=await window.AkatsukiContractsView.adapter(window.AkatsukiContractRegistry).contracts(this.sb,serviceKey,owner); }
+    catch(e) {result={...window.AkatsukiContractsView.classify(e),contracts:[]};}
+    if(request!==this._versionsRequest || !this.contractsCurrent(owner) ||
+       this.state.contractsDataOwner!==owner || this.state.contractServiceKey!==serviceKey) return;
+    this.setState({contractVersionsStatus:result.status,contractVersionsMessage:result.message||'',
+      contractVersions:result.status==='ready'?result.contracts:[]});
   }
   // ---- Location (R033): the hub records visits itself while open; on by default, off is remembered per install ----
   locH = null;
@@ -1287,8 +1421,8 @@ class Component extends DCLogic {
   REG0 = { id: '', name: '', role: 'app', pattern: 'stream', session: 'jwt', address: '', clock: '', clockTrust: 'trigger', deletes: 'soft', emits: '', accepts: '', priv: '', owners: 'yes', reach: '', writes: 'record', health: '', backup: '', payloadMap: '', ownedPaths: '', endpoint: '', credential: '', fetchPolicy: '', quota: '' };
 
   state = {
-    view: 'today', dailyView: 'channel', contractsShortcut: false, today: null, todayStatus: 'idle', todayMessage: '', viewAs: null, compose: false, flare: false, board: 'weekday',
-    contractsExpanded: false, contractsStatus: 'idle', contractsMessage: '', contractApps: [], contractServices: [], contractServiceKey: '', contractVersions: [], contractVersionsStatus: 'idle', contractVersionsMessage: '',
+    view: 'today', dailyView: 'channel', today: null, todayStatus: 'idle', todayMessage: '', viewAs: null, compose: false, flare: false, board: 'weekday',
+    contractsTab:'apps', contractsSearch:'', contractsDataOwner:null, contractsStatus: 'idle', contractsMessage: '', contractApps: [], contractServices: [], contractServiceKey: '', contractVersions: [], contractVersionsStatus: 'idle', contractVersionsMessage: '',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -1324,10 +1458,16 @@ class Component extends DCLogic {
     window.addEventListener('online',this.onTodayRefresh);
     window.addEventListener('offline',this.onTodayRefresh);
     this._todayTimer=setInterval(this.onTodayRefresh,60000);
+    this._contractsStopped=false;
+    this.onRegistryConnectivity=()=>{if(this.state.view==='contracts')this.loadContracts();};
+    window.addEventListener('online',this.onRegistryConnectivity);
+    window.addEventListener('offline',this.onRegistryConnectivity);
     this.initLive();
   }
   componentWillUnmount() { window.removeEventListener('resize', this.onResize); document.removeEventListener('keydown', this.onKey); if (this.locH) this.locH.stop(); clearInterval(this._lv); clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
+    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; clearTimeout(this._contractsQueued);
+    for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
   }
@@ -1555,11 +1695,19 @@ class Component extends DCLogic {
     const setF = (k) => (e) => this.setState(s => ({ form: { ...s.form, [k]: e.target.value } }));
 
     // hub
-    const isHub = S.view === 'hub';
+    const isHub = S.view === 'hub', isContracts = S.view === 'contracts';
     const isToday=S.view==='today', isReminders=S.view==='reminders', isDaily=['channel','board','standing'].includes(S.view);
     const todaySnapshot=window.AkatsukiToday?.visible(S.today,S.session?.user?.id);
     const todayReady=!!todaySnapshot && S.todayStatus==='ready' && navigator.onLine!==false;
     const current=(on)=>on?'page':'false';
+    const registryView=window.AkatsukiContractsView;
+    const registryReady=!!registryView && !!S.session?.user?.id && S.contractsDataOwner===S.session.user.id &&
+      S.contractsStatus==='ready' && navigator.onLine!==false;
+    const registryQuery=S.contractsSearch||'';
+    const registryApps=registryReady?registryView.applicationRows(S.contractApps,registryQuery):[];
+    const registryServices=registryReady?registryView.serviceRows(S.contractServices,registryQuery):[];
+    const registryVersionsReady=registryReady && S.contractVersionsStatus==='ready' && !!S.contractServiceKey;
+    const registryVersions=registryVersionsReady?registryView.versionRows(S.contractVersions,registryQuery):[];
     const apps = S.apps || this.HUB_APPS;
     const reg = S.reg || this.REG0;
     const MONO = 'ui-monospace, Menlo, monospace';
@@ -1708,36 +1856,41 @@ class Component extends DCLogic {
 
     return {
       ...locVals, ...nameVals,
-      isHub,isToday,isReminders,showReminderWorkspace:isToday||isReminders,showLegacyHeader:!isToday&&!isReminders,
+      isHub,isToday,isReminders,isContracts,showReminderWorkspace:isToday||isReminders,showLegacyHeader:isHub||isDaily,
       showDailyTabs:mobile&&isDaily,
       currentToday:current(isToday),currentReminders:current(isReminders),currentDaily:current(isDaily),
       currentChannel:current(S.view==='channel'),currentBoard:current(S.view==='board'),currentStanding:current(S.view==='standing'),
-      currentHub:current(isHub&&!S.contractsShortcut),currentContracts:current(isHub&&S.contractsShortcut),
+      currentHub:current(isHub),currentContracts:current(isContracts),
       goToday:()=>this.selectView('today'),goReminders:()=>this.selectView('reminders'),
-      goDaily:()=>this.selectView(S.dailyView||'channel'),goHub:()=>this.selectView('hub'),goContracts:()=>this.selectView('hub',true),
+      goDaily:()=>this.selectView(S.dailyView||'channel'),goHub:()=>this.selectView('hub'),goContracts:()=>this.selectView('contracts'),
       reminderDisabled:!S.session||!window.AkatsukiBroadcastPanel,
       openReminders:()=>this.showReminderPanel(),newReminder:()=>this.showReminderPanel(true),refreshToday:()=>this.loadToday(),
       todayReady,todayGroups:todayReady?todaySnapshot.groups:[],todayCompleted:todayReady?todaySnapshot.completed:'—',
       todayStatus:todayReady?'Shared reminders · refreshed '+new Date(todaySnapshot.updated).toLocaleTimeString() :
         !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
-      contractsExpanded: !!S.contractsExpanded, toggleContracts: () => this.toggleContracts(),
-      contractsToggleLabel: S.contractsExpanded ? 'Hide contracts' : 'View contracts', reloadContracts: () => this.loadContracts(),
-      contractsReady: S.contractsStatus === 'ready',
-      contractsStatusText: S.contractsStatus === 'ready' ? 'Read-only registry records. These are separate from the legacy Hub cards.'
-        : S.contractsStatus === 'loading' ? 'Loading registered apps and services…'
-        : S.contractsStatus === 'unavailable' ? S.contractsMessage
-        : S.contractsStatus === 'error' ? S.contractsMessage
-        : 'Sign in to read your registry. No example records are substituted.',
-      contractsStatusColor: S.contractsStatus === 'error' ? '#fca5a5' : S.contractsStatus === 'unavailable' ? '#fbbf24' : 'var(--text-secondary)',
-      contractApps: (S.contractApps || []).map(a => ({ ...a, offlineLabel: a.offline_capable ? 'Offline capable' : 'Online / unspecified' })),
-      contractServices: (S.contractServices || []).map(s => ({ ...s, select: () => this.selectContractService(s.service_key) })),
-      contractsAppCount: (S.contractApps || []).length, contractsServiceCount: (S.contractServices || []).length,
-      contractsNoApps: !(S.contractApps || []).length, contractsNoServices: !(S.contractServices || []).length,
-      contractsServiceSelected: !!S.contractServiceKey, selectedContractService: S.contractServiceKey || '',
-      contractVersions: S.contractVersions || [],
-      contractVersionsStatus: S.contractVersionsStatus === 'loading' ? 'Loading published versions…'
-        : S.contractVersionsStatus === 'ready' ? (S.contractVersions || []).length ? 'Published / deprecated versions only.' : 'No published versions for this service.'
-        : S.contractVersionsMessage || 'Versions unavailable.',
+      reloadContracts:()=>this.loadContracts(),contractsReady:registryReady,
+      contractsAppsTab:S.contractsTab==='apps',contractsServicesTab:S.contractsTab==='services',contractsLibraryTab:S.contractsTab==='library',
+      showContractApps:()=>this.setContractTab('apps'),showContractServices:()=>this.setContractTab('services'),
+      showContractLibrary:()=>this.setContractTab('library'),
+      contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value}),clearContractsSearch:()=>this.setState({contractsSearch:''}),
+      contractsSearchLabel:S.contractsTab==='library'?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
+      contractsStatusText:registryReady?'Read-only registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
+        !S.session?'Sign in to read your registry. No example records are substituted.':
+        navigator.onLine===false?'Registry unavailable while offline. Connect and refresh.':
+        S.contractsStatus==='loading'?'Loading registered apps and services…':S.contractsMessage||'Registry unavailable. Refresh to try again.',
+      contractsStatusColor:S.contractsStatus==='error'?'#fca5a5':!registryReady?'#fbbf24':'var(--text-secondary)',
+      contractApps:registryApps,contractServices:registryServices.map(s=>({...s,select:()=>this.selectContractService(s.service_key)})),
+      contractsAppCount:registryApps.length,contractsServiceCount:registryServices.length,
+      contractsNoApps:!registryApps.length,contractsNoServices:!registryServices.length,
+      contractsAppsEmptyText:S.contractApps.length?'No matching applications.':'No apps registered yet.',
+      contractsServicesEmptyText:S.contractServices.length?'No matching services.':'No services registered yet.',
+      contractServiceOptions:registryReady?S.contractServices:[],selectedContractService:registryReady?S.contractServiceKey:'',
+      changeContractService:e=>this.selectContractService(e.target.value),
+      contractVersionsReady:registryVersionsReady,contractVersions:registryVersions,
+      contractVersionsStatus:!S.contractServiceKey?'Choose a service to view its contract versions.':
+        S.contractVersionsStatus==='loading'?'Loading published and deprecated versions…':
+        registryVersionsReady?(S.contractVersions.length?registryVersions.length+' matching version(s).':'No published or deprecated versions for this service.'):
+        S.contractVersionsMessage||'Versions unavailable. Refresh the registry.',
       composeClaim: S.compose && isDaily, composeHub: S.compose && isHub,
       hubApps, hubLinks, hubVocab, hubSources, hubCreds, regIsApi: reg.role === 'api', regBlocked,
       reg, setReg, submitReg, regVerdictText, regVerdictColor: !reg.id || !reg.name ? 'var(--text-muted)' : regJ.color,
@@ -1772,10 +1925,10 @@ class Component extends DCLogic {
       viewerNote: isAttacker ? 'Attacker. You hold the channel.' : 'Defender, admitted and marked. Standing ' + this.standing(S.allies.Cleaning || {}) + ' / 90.',
       viewerOptions: [{ value: 'attacker', label: 'Executive' }, { value: 'ally', label: 'Cleaning' }],
       setViewAs: (v) => this.setState({ viewAs: v }),
-      pageTitle: isToday ? 'Today' : isReminders ? 'Reminders' : S.view === 'channel' ? 'Before the day locks' : S.view === 'board' ? 'The board' : S.view === 'hub' ? 'The hub' : 'Standing',
-      pageSub: isToday ? new Date().toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}) : isReminders ? 'Shared tasks, schedules and reminder history.' : S.view === 'channel' ? 'Every squad posts its claims here, where the conflict can be seen — not resolved silently inside the clash resolver.'
+      pageTitle: isContracts ? 'Contracts' : isToday ? 'Today' : isReminders ? 'Reminders' : S.view === 'channel' ? 'Before the day locks' : S.view === 'board' ? 'The board' : S.view === 'hub' ? 'The hub' : 'Standing',
+      pageSub: isContracts ? 'Application and service registry, contract library and future integration management.' : isToday ? new Date().toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}) : isReminders ? 'Shared tasks, schedules and reminder history.' : S.view === 'channel' ? 'Every squad posts its claims here, where the conflict can be seen — not resolved silently inside the clash resolver.'
         : S.view === 'board' ? 'One base squad owns the day. Timed interrupts block it. Weekday and weekend boards are separate.'
-        : S.view === 'hub' ? 'Every app files a card. Akatsuki judges it before anyone writes an adapter — edges flexible, core rigid. Apps talk to the hub, never to each other.'
+        : S.view === 'hub' ? 'Legacy app cards, message routes, sources and health. Independent service metadata is managed separately in Contracts.'
         : 'Attackers are the source. Allies carry a mark for being let in; it deepens with use and fades when quiet.',
       dayStatus: live ? `Locks at 23:00 · ${pendingCount} unresolved ${pendingCount === 1 ? 'clash' : 'clashes'}` : 'Locks at 23:00 · the day is clear',
       dayDotColor: live ? this.LIVE : '#22c55e', dayDotAnim: live ? 'aka-dot 1.4s ease-out infinite' : 'none',

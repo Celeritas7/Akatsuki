@@ -1,14 +1,28 @@
 /* A1B: metadata registration/discovery. Pass the authenticated Akatsuki-project Supabase client.
    This is not service authorization, contract approval, or a vocabulary API client. */
 (function () {
-  function Registry(client) {
+  function Registry(client, options = {}) {
     if (!client || typeof client.rpc !== 'function' || typeof client.from !== 'function')
       throw new Error('Authenticated Supabase client required');
 
-    async function query(table, configure) {
-      const request = configure(client.from(table).select('*'));
-      const {data,error} = await request;
+    // The workspace supplies its authenticated owner explicitly. Existing SDK callers
+    // remain compatible; database RLS is authoritative for every read.
+    const owner = options.owner;
+    const columns = {
+      akatsuki_contract_apps: 'user_id,app_key,name,lifecycle,offline_capable,identity_realms,repository_url,home_url,legacy_app_id,updated_at',
+      akatsuki_contract_services: 'user_id,service_key,name,lifecycle,maintainer,identity_realms,discovery_url,endpoint_url,updated_at',
+      akatsuki_contract_versions: 'user_id,service_key,contract_key,version,lifecycle,specification,specification_sha256,published_at,deprecated_at'
+    };
+    async function query(table, configure, validate = () => true) {
+      const q = owner ? client.from(table).select(columns[table], {count:'exact'}).eq('user_id',owner)
+        : client.from(table).select('*');
+      const request = configure(q);
+      const {data,error,count} = await (owner ? request.limit(250) : request);
       if (error) throw error;
+      if (owner && (!Array.isArray(data) || !Number.isInteger(count) || count !== data.length || data.length > 250))
+        throw {code:'AK_INCOMPLETE'};
+      if (owner && data.some(row => row.user_id !== owner || !validate(row)))
+        throw {code:'AK_SCOPE'};
       return data;
     }
 
@@ -32,7 +46,8 @@
         if (typeof serviceKey !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(serviceKey))
           throw new Error('Valid service key required');
         return query('akatsuki_contract_versions',q => q.eq('service_key',serviceKey)
-          .in('lifecycle',['published','deprecated']).order('contract_key').order('version'));
+          .in('lifecycle',['published','deprecated']).order('contract_key').order('version'),
+          row => row.service_key===serviceKey && ['published','deprecated'].includes(row.lifecycle));
       }
     });
   }

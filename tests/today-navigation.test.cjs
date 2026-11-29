@@ -50,7 +50,8 @@ test('app logic parses and navigation preserves all existing sections',()=>{
   const bottom=html.match(/<nav aria-label="Sections"[\s\S]*?<\/nav>/)[0];
   assert.equal((bottom.match(/class="aka-bottom-btn"/g)||[]).length,5);
   assert.match(script,/composeClaim: S.compose && isDaily/);
-  assert.match(script,/this\.loadContracts\(\);document\.getElementById\('contracts-registry'\)/);
+  assert.match(script,/goContracts:\(\)=>this\.selectView\('contracts'\)/);
+  assert.match(script,/if\(view==='contracts'\) this\.loadContracts\(\)/);
   assert.match(fs.readFileSync('sw.js','utf8'),/akatsuki-today\.js/);
 });
 test('component drops late responses after account replacement',async()=>{
