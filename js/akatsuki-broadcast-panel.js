@@ -172,7 +172,7 @@
         const requestId = crypto.randomUUID();
         const category = {value: folderId};
         box.appendChild(el('div', 'muted', `Folder · ${CATEGORIES[folderId]}`));
-        const repeat = el('select');
+        const repeat = el('select'); repeat.setAttribute('aria-label','Repeat');
         for (const [value, label] of [['0','Once only'],['1','Every day'],['7','Every week'],['custom','Every N days']]) { const o = el('option', null, label); o.value = value; repeat.appendChild(o); }
         repeat.value = editing.repeat_days ? ([1,7].includes(editing.repeat_days) ? String(editing.repeat_days) : 'custom') : editing.kind === 'rule' ? '1' : '0';
         const lr = el('label', null, 'Repeat'); lr.appendChild(repeat);

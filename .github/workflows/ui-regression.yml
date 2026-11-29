@@ -26,4 +26,5 @@ jobs:
           export CHROMIUM_PATH="$(node -p 'require("playwright").chromium.executablePath()')"
           node --test tests/*.test.cjs
       - name: Existing reminder DOM tests
+        if: ${{ !cancelled() }}
         run: node tests/broadcast-dom.test.mjs
