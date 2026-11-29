@@ -1576,7 +1576,13 @@ class Component extends DCLogic {
     if(!['apps','services','library','manage'].includes(tab)) return;
     if(this.state.contractsTab!==tab) {
       this.invalidateManagement();
-      this.setState({...this.emptyManagement(),contractsTab:tab,contractsSearch:''});
+      const service=this.state.contractServiceKey;
+      const refreshLibrary=tab==='library'&&!!service;
+      if(refreshLibrary)++this._versionsRequest;
+      this.setState({...this.emptyManagement(),contractsTab:tab,contractsSearch:'',
+        ...(refreshLibrary?{contractVersions:[],contractVersionsStatus:'loading',contractVersionsMessage:''}:{})},()=>{
+        if(refreshLibrary&&this.state.contractsTab==='library')this.selectContractService(service);
+      });
     }
   }
   managementCurrent(ticket,epoch) {
