@@ -65,6 +65,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
           if(name==='akatsuki_contract_request_change'){
             if(window.fixtureAccessMissing)return {error:{code:'PGRST202'}};
             const {p_action:action,p_request_id:request_id,p_expected_revision:revision,p_payload:payload}=args;
+            window.fixtureLastRequestPayload=payload;
             const rows=data.akatsuki_contract_requests;
             let row=rows.find(r=>r.request_id===request_id);
             if(action==='submit'){
@@ -330,23 +331,48 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await access.getByText(/explicit resource.operation labels/).waitFor();
     assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),0);
     await scopes.fill('content.read\nprogress.read_own');
+    // R2C: whitespace-only purposes and overlength values must fail locally,
+    // without making an RPC or silently truncating the entered text.
+    await purpose.fill('\t\n\u00a0\u3000\ufeff');
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    await access.getByText(/Enter a purpose \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),0);
+    const boundary='😀'.repeat(1000);
+    await purpose.fill(boundary);
+    assert.equal(await purpose.inputValue(),boundary);
+    await purpose.fill(boundary+'😀');
+    assert.equal(await purpose.inputValue(),boundary+'😀');
+    await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
+    await access.getByText(/Enter a purpose \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),0);
+    await purpose.fill('\u3000Approved test purpose\u00a0');
     await fits('Access request editor 320');
     await page.evaluate(()=>window.fixtureAccessMissing=true);
     await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
     await access.getByText(/Access request workflow is not deployed/).waitFor();
-    assert.equal(await purpose.inputValue(),'Approved test purpose');
+    assert.equal(await purpose.inputValue(),'\u3000Approved test purpose\u00a0');
     await page.evaluate(()=>window.fixtureAccessMissing=false);
     await requestForm.getByRole('button',{name:'Submit access request',exact:true}).click();
     const approvalCard=access.getByRole('article').filter({hasText:'Approved test purpose'});
     await approvalCard.getByText('Status: requested · Revision 0',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastRequestPayload.purpose),'Approved test purpose');
     assert.equal(await approvalCard.getByRole('button',{name:'Approve in registry'}).count(),0);
     await approvalCard.getByRole('button',{name:'Review request'}).click();
     const note=requestForm.getByLabel(/Review or decision note/);
-    await note.fill('Reviewed metadata');
+    await note.fill('\t\n\u2003\u202f');
+    await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
+    await access.getByText(/Enter a review or decision note \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),2);
+    await note.fill('\u3000Reviewed metadata 日本語\u00a0');
     await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
     await approvalCard.getByText('Status: reviewed · Revision 1',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastRequestPayload.note),'Reviewed metadata 日本語');
     await approvalCard.getByRole('button',{name:'Approve in registry'}).click();
-    await note.fill('Registry decision only');
+    await note.fill('\n\u2028\u00a0\ufeff');
+    await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
+    await access.getByText(/Enter a review or decision note \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),3);
+    await note.fill('\tRegistry decision only\u3000');
     await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
     await approvalCard.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
     await access.getByText(/No service access was granted/).waitFor();
@@ -362,8 +388,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await rejectionCard.getByRole('button',{name:'Review request'}).click();
     await note.fill('Reviewed second request');await requestForm.getByRole('button',{name:'Confirm owner review'}).click();
     await rejectionCard.getByRole('button',{name:'Reject in registry'}).click();
-    await note.fill('Registry rejection reason');await requestForm.getByRole('button',{name:'Confirm registry rejection'}).click();
+    await note.fill('\t\n\u1680\u205f');
+    await requestForm.getByRole('button',{name:'Confirm registry rejection'}).click();
+    await access.getByText(/Enter a review or decision note \(1–1000 characters after trimming whitespace/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_request_change').length),6);
+    await note.fill('\u3000Registry rejection reason मराठी\u00a0');await requestForm.getByRole('button',{name:'Confirm registry rejection'}).click();
     await rejectionCard.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastRequestPayload.note),'Registry rejection reason मराठी');
+    console.log('PASS R2C real runtime: blank purpose/review/approval/rejection blocked locally, 1000/1001 code-point boundary retained, valid multilingual metadata normalized');
     await access.getByRole('button',{name:'Refresh requests'}).click();
     await approvalCard.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
     await rejectionCard.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
