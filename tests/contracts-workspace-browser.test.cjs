@@ -23,7 +23,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         akatsuki_contract_apps:[{user_id:owner,app_key:'fixture-app',name:'Fixture App',lifecycle:'proposed',offline_capable:true}],
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
         akatsuki_contract_requests:[],
-        akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
+        akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification_text:'{"resources": ["fixture-resource"]}',specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
       // Synthetic fixture only: let the review compare unrelated metadata byte-for-byte.
       window.fixtureRegistryMetadata=()=>JSON.parse(JSON.stringify({
@@ -37,18 +37,20 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         auth:{getSession:async()=>({data:{session}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},
         rpc:async(name,args)=>{if(name!=='akatsuki_broadcast_feed')fixtureWrites.push(name);return {data:[],error:null}},
         from(table){
+          const source=table==='akatsuki_contract_version_text'?'akatsuki_contract_versions':table;
           const filters=[];let count=false;
           const q={select(_fields,opts){count=opts?.count==='exact';return q},
             eq(k,v){filters.push(r=>r[k]===v);return q},
             in(k,v){filters.push(r=>v.includes(r[k]));return q},
             order(){return q},limit(){return q},gte(){return q},lt(){return q},lte(){return q},neq(){return q},is(){return q},not(){return q},
-            async maybeSingle(){const rows=(data[table]||[]).filter(r=>filters.every(f=>f(r)));return {data:rows[0]||null,error:null};},
+            async maybeSingle(){const rows=(data[source]||[]).filter(r=>filters.every(f=>f(r)));return {data:rows[0]||null,error:null};},
             then(resolve,reject){
               fixtureReads.push(table);
               if(table==='akatsuki_task_status'&&fixtureReminderMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
+              if(table==='akatsuki_contract_version_text'&&window.fixtureExactMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_requests'&&window.fixtureAccessTableMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
-              const rows=(data[table]||[]).filter(r=>filters.every(f=>f(r)));
+              const rows=(data[source]||[]).filter(r=>filters.every(f=>f(r)));
               return Promise.resolve({data:rows,error:null,count:count?rows.length:null}).then(resolve,reject);
             }
           };return q;
@@ -80,18 +82,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
             }
             return {data:{action,request_id,status:row.status,revision:row.revision}};
           }
-          if(name==='akatsuki_contract_version_change'){
+          if(name==='akatsuki_contract_version_change_text'){
             if(window.fixtureLifecycleMissing)return {error:{code:'PGRST202'}};
-            const {p_action:action,p_service_key:service_key,p_contract_key:contract_key,p_version:version,p_expected_revision:revision,p_specification:spec}=args;
+            const {p_action:action,p_service_key:service_key,p_contract_key:contract_key,p_version:version,p_expected_revision:revision,p_specification_text:spec}=args;
+            window.fixtureLastSpecificationText=spec;
+            if(window.fixtureRejectSpecification){window.fixtureRejectSpecification=false;return {error:{code:'22023'}};}
+            if(['create','save'].includes(action)&&typeof spec!=='string')throw Error('Expected raw specification text');
             const rows=data.akatsuki_contract_versions;
             let row=rows.find(r=>r.service_key===service_key&&r.contract_key===contract_key&&r.version===version);
             if(action==='create'){
               if(row)return {error:{code:'23505'}};
-              row={user_id:owner,service_key,contract_key,version,lifecycle:'draft',specification:spec,revision:0,reviewed_at:null,reviewed_sha256:null};rows.push(row);
+              row={user_id:owner,service_key,contract_key,version,lifecycle:'draft',specification_text:spec,revision:0,reviewed_at:null,reviewed_sha256:null};rows.push(row);
             }else{
-              if(!row||row.revision!==revision)return {error:{code:'40001'}};
+              if(!row||row.revision!==revision||(['review','publish'].includes(action)&&spec!==row.specification_text))return {error:{code:'40001'}};
               row.revision++;
-              if(action==='save'){row.specification=spec;row.reviewed_at=null;row.reviewed_sha256=null;}
+              if(action==='save'){row.specification_text=spec;row.reviewed_at=null;row.reviewed_sha256=null;}
               if(action==='review'){row.reviewed_at='2026-11-29T00:00:00Z';row.reviewed_sha256='b'.repeat(64);}
               if(action==='publish'){row.lifecycle='published';row.published_at='2026-11-29T00:00:00Z';row.specification_sha256=row.reviewed_sha256;}
               if(action==='deprecate'){row.lifecycle='deprecated';row.deprecated_at='2026-11-29T01:00:00Z';}
@@ -304,7 +309,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await library.getByText('Lifecycle: deprecated',{exact:true}).waitFor();
     await library.getByText('Specification and digest',{exact:true}).click();
     await library.getByText(/updated/).waitFor();
-    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_version_change').length),7);
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_version_change_text').length),7);
     // A2C: exact published version selection, scoped declarations and recorded decisions.
     await tabs.getByRole('button',{name:'Access requests',exact:true}).click();
     const access=page.getByRole('region',{name:'Access request workspace'});
@@ -484,7 +489,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await spec.fill('{"resources":["guarded"]}');
     assert.equal(await manager.getByLabel('Manage service').isDisabled(),true);
     assert.equal(await refreshRegistry.isDisabled(),true);
-    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_version_change');
+    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_version_change_text');
     await editor.getByRole('button',{name:'Create draft',exact:true}).click();
     await page.waitForFunction(()=>typeof window.fixtureReleaseWrite==='function');
     assert.equal(await editor.getByRole('button',{name:'Cancel version action'}).isDisabled(),true);
@@ -530,6 +535,54 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await form.count(),0);assert.equal(await page.evaluate(()=>fixtureWrites.length),33);
     await fits('R2A editor protection 320');
     console.log('PASS R2A real runtime: one active editor, pending registration/version/request locks, offline draft recovery and cancellation, lost acknowledgement reconciliation');
+    // R2B transport fixture: retain exact text, not JS numeric values. SQL
+    // acceptance independently verifies real PostgreSQL canonicalization.
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await guarded.getByRole('button',{name:'Edit draft'}).click();
+    const exactSpec='{"big":9007199254740993,"nested":{"decimal":0.12345678901234567890123456789,"large":1e400},"text":"日本語"}';
+    const duplicateSpec='{"outer":[{"key":1,"key":2}]}';
+    await spec.fill(duplicateSpec);
+    await page.evaluate(()=>window.fixtureRejectSpecification=true);
+    await editor.getByRole('button',{name:'Save draft'}).click();
+    await manager.getByText(/unique keys at every depth/).waitFor();
+    assert.equal(await spec.inputValue(),duplicateSpec);
+    assert.equal(await page.evaluate(()=>window.fixtureLastSpecificationText),duplicateSpec);
+    await spec.fill(exactSpec);
+    await editor.getByRole('button',{name:'Save draft'}).click();
+    await guarded.getByText(/Unreviewed draft · Revision 1/).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastSpecificationText),exactSpec);
+    await guarded.getByRole('button',{name:'Edit draft'}).click();
+    assert.equal(await spec.inputValue(),exactSpec);
+    await editor.getByRole('button',{name:'Cancel version action'}).click();
+    await guarded.getByRole('button',{name:'Review saved draft'}).click();
+    assert.equal(await editor.locator('pre').innerText(),exactSpec);
+    await editor.getByRole('button',{name:'Confirm owner review'}).click();
+    await guarded.getByText(/Reviewed draft · Revision 2/).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastSpecificationText),exactSpec);
+    await guarded.getByRole('button',{name:'Publish reviewed version'}).click();
+    assert.equal(await editor.locator('pre').innerText(),exactSpec);
+    await editor.getByRole('button',{name:'Confirm publication'}).click();
+    await guarded.getByText(/published · Revision 3/).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixtureLastSpecificationText),exactSpec);
+    await tabs.getByRole('button',{name:'Contract library'}).click();
+    await library.getByRole('combobox').selectOption('new-service');
+    const exactCard=library.getByRole('article').filter({has:heading('guarded-contract · v1.0.0')});
+    await exactCard.getByText('Specification and digest',{exact:true}).click();
+    assert.equal(await exactCard.locator('pre').innerText(),exactSpec);
+    await page.evaluate(()=>window.fixtureExactMissing=true);
+    await refreshRegistry.click();
+    await exactCard.getByText('Specification and digest',{exact:true}).click();
+    await exactCard.getByText(/Exact specification text unavailable/).waitFor();
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await manager.getByText(/Contract lifecycle is not deployed/).waitFor();
+    assert.equal(await manager.getByRole('button',{name:'New contract version'}).count(),0);
+    await page.evaluate(()=>window.fixtureExactMissing=false);
+    await manager.getByRole('button',{name:'Refresh versions'}).click();
+    await guarded.getByText(/published · Revision 3/).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('PASS R2B real runtime: raw text save, exact editor/review/publication, duplicate rejection feedback, metadata-only fallback and management recovery');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
