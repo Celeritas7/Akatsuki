@@ -8,7 +8,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     const umd=(pkg,file)=>fs.readFileSync(path.join(path.dirname(require.resolve(pkg+'/package.json')),'umd',file),'utf8');
     await page.addInitScript({content:umd('react','react.production.min.js')+'\n'+umd('react-dom','react-dom.production.min.js')+'\nlocalStorage.setItem("akatsuki_loc_on","0");'});
-    const fake=`
+    const fake=`(function(){
+      if(window.__fixtureSupabaseInstalled) return;
+      window.__fixtureSupabaseInstalled=true;
       const owner='fixture-owner';
       window.fixtureMode='ready';window.fixtureReads=[];window.fixtureWrites=[];
       const data={
@@ -26,6 +28,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
             eq(k,v){filters.push(r=>r[k]===v);return q},
             in(k,v){filters.push(r=>v.includes(r[k]));return q},
             order(){return q},limit(){return q},gte(){return q},lt(){return q},lte(){return q},neq(){return q},is(){return q},not(){return q},
+            async maybeSingle(){const rows=(data[table]||[]).filter(r=>filters.every(f=>f(r)));return {data:rows[0]||null,error:null};},
             then(resolve,reject){
               fixtureReads.push(table);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
@@ -36,7 +39,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         }
       };
       window.supabase={createClient:()=>client};
-    `;
+    })();`;
     const root=process.cwd(),origin='http://akatsuki.test';
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());
