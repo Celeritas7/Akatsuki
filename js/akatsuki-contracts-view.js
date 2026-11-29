@@ -59,7 +59,7 @@
   const versionNumber=/^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
   function versionChange(service,editor) {
     const action=editor?.action,key=String(editor?.key??'').trim(),version=String(editor?.version??'').trim();
-    if (!versionKey.test(service) || !versionKey.test(key)) throw new Error('Contract key must have 2–64 lowercase letters, digits, underscores or hyphens.');
+    if (typeof service!=='string' || !versionKey.test(service) || !versionKey.test(key)) throw new Error('Contract key must have 2–64 lowercase letters, digits, underscores or hyphens.');
     if (!versionNumber.test(version)) throw new Error('Use a canonical numeric version such as 1.0.0 (no leading zeros).');
     if (!['create','save','review','publish','deprecate'].includes(action)) throw new Error('Invalid lifecycle action.');
     const revision=action==='create'?null:editor.revision;
