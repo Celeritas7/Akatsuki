@@ -22,7 +22,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         ],
         akatsuki_contract_apps:[{user_id:owner,app_key:'fixture-app',name:'Fixture App',lifecycle:'proposed',offline_capable:true}],
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
-        akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64)}]
+        akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
       const session={user:{id:owner,email:'fixture@example.test'},access_token:'fixture-token'};
       const client={
@@ -48,8 +48,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       window.supabase={createClient:(_url,_key,options)=>{
         if(!options?.accessToken)return client;
         return {...client,rpc:async(name,args)=>{
-          if(name!=='akatsuki_contract_register'||await options.accessToken()!=='fixture-token')throw Error('Unexpected registration RPC/token');
+          if(await options.accessToken()!=='fixture-token')throw Error('Unexpected account token');
           fixtureWrites.push(name);
+          if(name==='akatsuki_contract_version_change'){
+            if(window.fixtureLifecycleMissing)return {error:{code:'PGRST202'}};
+            const {p_action:action,p_service_key:service_key,p_contract_key:contract_key,p_version:version,p_expected_revision:revision,p_specification:spec}=args;
+            const rows=data.akatsuki_contract_versions;
+            let row=rows.find(r=>r.service_key===service_key&&r.contract_key===contract_key&&r.version===version);
+            if(action==='create'){
+              if(row)return {error:{code:'23505'}};
+              row={user_id:owner,service_key,contract_key,version,lifecycle:'draft',specification:spec,revision:0,reviewed_at:null,reviewed_sha256:null};rows.push(row);
+            }else{
+              if(!row||row.revision!==revision)return {error:{code:'40001'}};
+              row.revision++;
+              if(action==='save'){row.specification=spec;row.reviewed_at=null;row.reviewed_sha256=null;}
+              if(action==='review'){row.reviewed_at='2026-11-29T00:00:00Z';row.reviewed_sha256='b'.repeat(64);}
+              if(action==='publish'){row.lifecycle='published';row.published_at='2026-11-29T00:00:00Z';row.specification_sha256=row.reviewed_sha256;}
+              if(action==='deprecate'){row.lifecycle='deprecated';row.deprecated_at='2026-11-29T01:00:00Z';}
+            }
+            return {data:{action,service_key,contract_key,version,revision:row.revision,lifecycle:row.lifecycle}};
+          }
+          if(name!=='akatsuki_contract_register')throw Error('Unexpected registration RPC');
           if(window.fixtureRegistrationMissing)return {error:{code:'PGRST202'}};
           const kind=args.p_kind,m=args.p_metadata,keyField=kind==='app'?'app_key':'service_key';
           const rows=data[kind==='app'?'akatsuki_contract_apps':'akatsuki_contract_services'];
@@ -198,7 +217,65 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await submit.click();await heading('New Service').waitFor();
     assert.equal(await page.getByRole('region',{name:'Metadata registration'}).count(),0);
     assert.equal(await page.evaluate(()=>fixtureWrites.length),4);
+    // A2B: management is distinct from published discovery, even at 320px.
+    const tabs=page.getByRole('navigation',{name:'Registry sections'});
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    const manager=page.getByRole('region',{name:'Contract version management'});
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await manager.getByText('No versions yet.',{exact:true}).waitFor();
+    await manager.getByRole('button',{name:'New contract version'}).click();
+    const editor=manager.getByRole('region',{name:'Contract version editor'});
+    await editor.getByLabel('Contract key',{exact:true}).fill('new-contract');
+    await editor.getByLabel('Version',{exact:true}).fill('01.0.0');
+    await editor.getByRole('button',{name:'Create draft',exact:true}).click();
+    await manager.getByText(/canonical numeric version/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),4);
+    await editor.getByLabel('Version',{exact:true}).fill('1.0.0');
+    const spec=editor.getByLabel(/Specification JSON/);
+    await spec.fill('{"resources":["words"]}');
+    await fits('Contract editor 320');
+    await editor.getByRole('button',{name:'Create draft',exact:true}).click();
+    const card=manager.getByRole('article').filter({has:heading('new-contract · v1.0.0')});
+    await card.getByText(/Unreviewed draft · Revision 0/).waitFor();
+    assert.equal(await card.getByRole('button',{name:'Publish reviewed version'}).count(),0);
+    await tabs.getByRole('button',{name:'Contract library'}).click();
+    const library=page.getByRole('region',{name:'Published contract library'});
+    await library.getByLabel('Service',{exact:true}).selectOption('new-service');
+    await library.getByText('No published or deprecated versions for this service.').waitFor();
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    await card.getByRole('button',{name:'Review saved draft'}).click();
+    await editor.getByText(/Confirm that you reviewed/).waitFor();
+    await editor.getByRole('button',{name:'Confirm owner review'}).click();
+    await card.getByText(/Reviewed draft · Revision 1/).waitFor();
+    await card.getByRole('button',{name:'Edit draft'}).click();
+    assert.equal(await editor.getByLabel('Version',{exact:true}).isDisabled(),true);
+    await spec.fill('{"resources":["updated"]}');
+    await editor.getByRole('button',{name:'Save draft'}).click();
+    await card.getByText(/Unreviewed draft · Revision 2/).waitFor();
+    await card.getByRole('button',{name:'Review saved draft'}).click();
+    await editor.getByRole('button',{name:'Confirm owner review'}).click();
+    await card.getByText(/Reviewed draft · Revision 3/).waitFor();
+    await card.getByRole('button',{name:'Publish reviewed version'}).click();
+    await page.evaluate(()=>window.fixtureLifecycleMissing=true);
+    await editor.getByRole('button',{name:'Confirm publication'}).click();
+    await manager.getByText(/Contract lifecycle is not deployed/).waitFor();
+    await page.evaluate(()=>window.fixtureLifecycleMissing=false);
+    await editor.getByRole('button',{name:'Confirm publication'}).click();
+    await card.getByText(/published · Revision 4/).waitFor();
+    assert.equal(await card.getByRole('button',{name:'Edit draft'}).count(),0);
+    await card.getByRole('button',{name:'Deprecate version'}).click();
+    await editor.getByRole('button',{name:'Confirm deprecation'}).click();
+    await card.getByText(/deprecated · Revision 5/).waitFor();
+    await tabs.getByRole('button',{name:'Contract library'}).click();
+    // Re-select if required; published discovery must show the final deprecated state.
+    await library.getByLabel('Service',{exact:true}).selectOption('new-service');
+    await library.getByText('Lifecycle: deprecated',{exact:true}).waitFor();
+    await library.getByText('Specification and digest',{exact:true}).click();
+    await library.getByText(/updated/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_version_change').length),7);
     assert.deepEqual(errors,[]);
+    console.log('PASS A2B real runtime: create, private draft, review, edit/re-review, missing RPC retry, publish, deprecate, mobile fit');
     console.log('PASS A2A real runtime: registration validation, app and service creation, duplicate protection, missing RPC retry, mobile fit');
     console.log('PASS UI-3 real runtime: mobile and desktop navigation, search, service versions, specification, missing-schema isolation, no registry writes');
     console.log('PASS UI-R1B real runtime: 320/390/820/1200px Today and Reminders, reminder shortcuts, settings, Daily continuity after claim, unavailable and recovered summary');
