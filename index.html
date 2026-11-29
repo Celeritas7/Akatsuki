@@ -676,7 +676,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     <sc-if value="{{ isContracts }}">
       <section id="contracts-registry" aria-label="Contracts workspace" style="display:flex;flex-direction:column;gap:14px">
         <div class="aka-contract-card" style="border-color:rgba(249,115,22,.35)">
-          <h2 style="color:#fdba74">Registry · Read-only</h2>
+          <h2 style="color:#fdba74">Registry · Applications and services</h2>
           <p>Declarations and published metadata, not service access grants. Registry approval does not enable service access. Applications call independent services directly.</p>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
             <button type="button" class="aka-action" onClick="{{ reloadContracts }}">Refresh registry</button>
@@ -689,7 +689,39 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}">Contract library</button>
         </nav>
         <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
+        <sc-if value="{{ registrationHasMessage }}">
+          <p role="status" aria-live="polite" class="aka-contract-note" style="margin:0;color:{{ registrationMessageColor }}">{{ registrationMessage }}</p>
+        </sc-if>
         <sc-if value="{{ contractsReady }}">
+          <sc-if value="{{ registrationFormOpen }}">
+            <section aria-label="Metadata registration" class="aka-contract-card" style="display:flex;flex-direction:column;gap:12px">
+              <h2>{{ registrationTitle }}</h2>
+              <p>New entries are proposed declarations. Stable keys cannot be overwritten. Do not enter credentials, access tokens or other secrets. Registration does not grant access to a service.</p>
+              <div class="aka-contract-grid">
+                <label><span class="aka-contract-note">Stable key (required)</span><input class="aka-contract-field" value="{{ registrationDraft.key }}" onChange="{{ setRegistrationKey }}" maxlength="64" autocomplete="off" disabled="{{ registrationBusy }}" placeholder="my-app"></label>
+                <label><span class="aka-contract-note">Display name (required)</span><input class="aka-contract-field" value="{{ registrationDraft.name }}" onChange="{{ setRegistrationName }}" maxlength="120" autocomplete="off" disabled="{{ registrationBusy }}"></label>
+              </div>
+              <label><span class="aka-contract-note">Identity realm labels (optional; one per line, max 16)</span><textarea class="aka-contract-field" rows="3" value="{{ registrationDraft.realms }}" onChange="{{ setRegistrationRealms }}" disabled="{{ registrationBusy }}" placeholder="Akatsuki Supabase"></textarea></label>
+              <sc-if value="{{ registrationAppForm }}">
+                <div class="aka-contract-grid">
+                  <label><span class="aka-contract-note">Repository URL (optional)</span><input type="url" class="aka-contract-field" value="{{ registrationDraft.repository_url }}" onChange="{{ setRegistrationRepository }}" maxlength="500" disabled="{{ registrationBusy }}" placeholder="https://"></label>
+                  <label><span class="aka-contract-note">Home URL (optional)</span><input type="url" class="aka-contract-field" value="{{ registrationDraft.home_url }}" onChange="{{ setRegistrationHome }}" maxlength="500" disabled="{{ registrationBusy }}" placeholder="https://"></label>
+                </div>
+                <label><span class="aka-contract-note">Offline capability</span><select class="aka-contract-field" value="{{ registrationOfflineValue }}" onChange="{{ setRegistrationOffline }}" disabled="{{ registrationBusy }}"><option value="no">Not declared</option><option value="yes">Declared</option></select></label>
+              </sc-if>
+              <sc-if value="{{ registrationServiceForm }}">
+                <label><span class="aka-contract-note">Maintainer (optional)</span><input class="aka-contract-field" value="{{ registrationDraft.maintainer }}" onChange="{{ setRegistrationMaintainer }}" maxlength="200" disabled="{{ registrationBusy }}"></label>
+                <div class="aka-contract-grid">
+                  <label><span class="aka-contract-note">Discovery URL (optional)</span><input type="url" class="aka-contract-field" value="{{ registrationDraft.discovery_url }}" onChange="{{ setRegistrationDiscovery }}" maxlength="500" disabled="{{ registrationBusy }}" placeholder="https://"></label>
+                  <label><span class="aka-contract-note">Endpoint URL (optional)</span><input type="url" class="aka-contract-field" value="{{ registrationDraft.endpoint_url }}" onChange="{{ setRegistrationEndpoint }}" maxlength="500" disabled="{{ registrationBusy }}" placeholder="https://"></label>
+                </div>
+              </sc-if>
+              <div style="display:flex;flex-wrap:wrap;gap:8px">
+                <button type="button" class="aka-action primary" onClick="{{ submitRegistration }}" disabled="{{ registrationBusy }}">{{ registrationSubmitLabel }}</button>
+                <button type="button" class="aka-action" onClick="{{ cancelRegistration }}" disabled="{{ registrationBusy }}">Cancel registration</button>
+              </div>
+            </section>
+          </sc-if>
           <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
             <label style="display:flex;flex-direction:column;gap:5px;flex:1 1 220px;min-width:0">
               <span class="aka-contract-note">{{ contractsSearchLabel }}</span>
@@ -700,6 +732,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <sc-if value="{{ contractsAppsTab }}">
             <section aria-label="Registered applications" style="display:flex;flex-direction:column;gap:10px">
               <h2 style="margin:0;font-size:1.05rem">Applications · {{ contractsAppCount }}</h2>
+              <button type="button" class="aka-action" onClick="{{ openAppRegistration }}" disabled="{{ registrationFormOpen }}">Register application</button>
               <sc-if value="{{ contractsNoApps }}"><p class="aka-contract-note">{{ contractsAppsEmptyText }}</p></sc-if>
               <div class="aka-contract-grid">
                 <sc-for list="{{ contractApps }}" as="app">
@@ -723,6 +756,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <sc-if value="{{ contractsServicesTab }}">
             <section aria-label="Registered services" style="display:flex;flex-direction:column;gap:10px">
               <h2 style="margin:0;font-size:1.05rem">Services · {{ contractsServiceCount }}</h2>
+              <button type="button" class="aka-action" onClick="{{ openServiceRegistration }}" disabled="{{ registrationFormOpen }}">Register service</button>
               <sc-if value="{{ contractsNoServices }}"><p class="aka-contract-note">{{ contractsServicesEmptyText }}</p></sc-if>
               <div class="aka-contract-grid">
                 <sc-for list="{{ contractServices }}" as="service">
@@ -1333,7 +1367,7 @@ class Component extends DCLogic {
     const next={view,compose:false};
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
     if(this.state.view==='contracts' && view!=='contracts') {
-      ++this._contractsRequest; ++this._versionsRequest;
+      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration();
       Object.assign(next,this.emptyContracts('idle'));
     }
     this.setState(next,()=>{
@@ -1345,15 +1379,21 @@ class Component extends DCLogic {
   _contractsRequest = 0;
   _versionsRequest = 0;
   _contractsStopped = false;
+  _registrationEpoch = 0;
+  _registrationPending = null;
+  invalidateRegistration() {
+    ++this._registrationEpoch;
+    this._registrationPending=null;
+  }
   emptyContracts(status='idle') {
     return {contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
       contractServiceKey:'',contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',
-      contractsTab:'apps',contractsSearch:''};
+      contractsTab:'apps',contractsSearch:'',registrationDraft:null,registrationKind:null,registrationBusy:false,registrationMessage:'',registrationError:false};
   }
   resetContracts(session) {
     const owner=session?.user?.id||null;
     if(owner===this._contractsOwner) return;
-    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest;
+    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration();
     clearTimeout(this._contractsQueued);
     this.setState(this.emptyContracts(owner?'idle':'signed-out'));
     if(owner && this.state.view==='contracts') this._contractsQueued=setTimeout(()=>this.loadContracts(),0);
@@ -1385,6 +1425,79 @@ class Component extends DCLogic {
       contractApps:ready?result.apps:[],contractServices:ready?result.services:[]},()=>{
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorService &&
         this.state.contractsTab==='library' && result.services.some(s=>s.service_key===priorService)) this.selectContractService(priorService);
+    });
+  }
+  registrationCurrent(ticket,epoch) {
+    return this.accountCurrent(ticket) && this.contractsCurrent(ticket.owner) && epoch===this._registrationEpoch;
+  }
+  registrationReady(ticket) {
+    return !!this.sb && navigator.onLine!==false && this.state.contractsStatus==='ready' &&
+      this.state.contractsDataOwner===ticket.owner && !!window.AkatsukiContractsView && !!window.AkatsukiContractRegistry;
+  }
+  registrationLimit(kind) {
+    return (kind==='app'?this.state.contractApps:this.state.contractServices).length>=250;
+  }
+  openRegistration(kind,ticket,epoch) {
+    if(!['app','service'].includes(kind) || !this.registrationCurrent(ticket,epoch) ||
+       !this.registrationReady(ticket) || this.state.registrationDraft || this._registrationPending) return;
+    if(this.registrationLimit(kind)) {
+      this.setState({registrationMessage:'Registration unavailable: this directory has reached its 250-record display limit.',registrationError:true});return;
+    }
+    this.invalidateRegistration();
+    this.setState({registrationKind:kind,registrationDraft:{key:'',name:'',realms:'',repository_url:'',home_url:'',
+      offline_capable:false,maintainer:'',discovery_url:'',endpoint_url:''},registrationBusy:false,
+      registrationMessage:'',registrationError:false});
+  }
+  editRegistration(field,value,ticket,epoch) {
+    if(!this.registrationCurrent(ticket,epoch) || this._registrationPending || !this.state.registrationDraft ||
+       !Object.prototype.hasOwnProperty.call(this.state.registrationDraft,field)) return;
+    this.setState(s=>({registrationDraft:{...s.registrationDraft,[field]:value},registrationMessage:'',registrationError:false}));
+  }
+  cancelRegistration(ticket,epoch) {
+    if(!this.registrationCurrent(ticket,epoch) || this._registrationPending) return;
+    this.invalidateRegistration();
+    this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false});
+  }
+  registrationClient(token) {
+    const cfg=this.cfg();
+    if(!cfg || !window.supabase || typeof token!=='string' || !token) throw {code:'28000'};
+    // Pin this single write to the captured signed-in token. The shared client's
+    // asynchronous session lookup must not substitute a later account's token.
+    return window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY,{
+      accessToken:async()=>token,auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
+    });
+  }
+  async submitRegistration(ticket,epoch) {
+    if(!this.registrationCurrent(ticket,epoch) || this._registrationPending || !this.state.registrationDraft) return;
+    if(!this.registrationReady(ticket)) {
+      this.setState({registrationMessage:'Registry unavailable. Connect and refresh before registering.',registrationError:true});return;
+    }
+    const kind=this.state.registrationKind,view=window.AkatsukiContractsView;
+    if(this.registrationLimit(kind)) {
+      this.setState({registrationMessage:'Registration unavailable: this directory has reached its 250-record display limit.',registrationError:true});return;
+    }
+    let metadata;
+    try { metadata=view.registrationMetadata(kind,this.state.registrationDraft); }
+    catch(e) { this.setState({registrationMessage:e.message,registrationError:true});return; }
+    const token=this.state.session?.access_token;
+    const pending={};this._registrationPending=pending;
+    this.setState({registrationBusy:true,registrationMessage:'Submitting proposed metadata…',registrationError:false});
+    let result;
+    try {
+      const client=this.registrationClient(token);
+      if(!this.registrationCurrent(ticket,epoch)) return;
+      result=await view.adapter(window.AkatsukiContractRegistry).register(client,kind,metadata,ticket.owner);
+    } catch(e) { result=view.registrationFailure(e); }
+    if(this._registrationPending!==pending || !this.registrationCurrent(ticket,epoch)) return;
+    this._registrationPending=null;
+    if(!['created','already_registered'].includes(result.status)) {
+      this.setState({registrationBusy:false,registrationMessage:result.message,registrationError:true});return;
+    }
+    this.invalidateRegistration();
+    const completedEpoch=this._registrationEpoch;
+    this.setState({registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:result.message,
+      registrationError:false,contractsTab:kind==='app'?'apps':'services',contractsSearch:''},()=>{
+      if(this.registrationCurrent(ticket,completedEpoch))this.loadContracts();
     });
   }
   setContractTab(tab) {
@@ -1507,6 +1620,7 @@ class Component extends DCLogic {
   state = {
     view: 'today', dailyView: 'channel', today: null, todayStatus: 'idle', todayMessage: '', viewAs: null, compose: false, flare: false, board: 'weekday',
     contractsTab:'apps', contractsSearch:'', contractsDataOwner:null, contractsStatus: 'idle', contractsMessage: '', contractApps: [], contractServices: [], contractServiceKey: '', contractVersions: [], contractVersionsStatus: 'idle', contractVersionsMessage: '',
+    registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false,
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -1558,7 +1672,7 @@ class Component extends DCLogic {
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
-    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; clearTimeout(this._contractsQueued);
+    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
@@ -1796,6 +1910,8 @@ class Component extends DCLogic {
     const registryReady=!!registryView && !!S.session?.user?.id && S.contractsDataOwner===S.session.user.id &&
       S.contractsStatus==='ready' && navigator.onLine!==false;
     const registryQuery=S.contractsSearch||'';
+    const registrationTicket=this.accountTicket(),registrationEpoch=this._registrationEpoch;
+    const registrationEdit=field=>e=>this.editRegistration(field,e.target.value,registrationTicket,registrationEpoch);
     const registryApps=registryReady?registryView.applicationRows(S.contractApps,registryQuery):[];
     const registryServices=registryReady?registryView.serviceRows(S.contractServices,registryQuery):[];
     const registryVersionsReady=registryReady && S.contractVersionsStatus==='ready' && !!S.contractServiceKey;
@@ -1965,12 +2081,28 @@ class Component extends DCLogic {
       todayStatus:todayReady?'Shared reminders · refreshed '+new Date(todaySnapshot.updated).toLocaleTimeString() :
         !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
       reloadContracts:()=>this.loadContracts(),contractsReady:registryReady,
+      registrationFormOpen:registryReady&&!!S.registrationDraft,registrationAppForm:S.registrationKind==='app',
+      registrationServiceForm:S.registrationKind==='service',registrationDraft:S.registrationDraft||{},
+      registrationTitle:S.registrationKind==='app'?'Register an application':'Register a service',
+      registrationBusy:S.registrationBusy,registrationHasMessage:!!S.registrationMessage,
+      registrationMessage:S.registrationMessage,registrationMessageColor:S.registrationError?'#fca5a5':'var(--text-secondary)',
+      registrationSubmitLabel:S.registrationBusy?'Registering…':'Submit registration',
+      registrationOfflineValue:S.registrationDraft?.offline_capable?'yes':'no',
+      openAppRegistration:()=>this.openRegistration('app',registrationTicket,registrationEpoch),
+      openServiceRegistration:()=>this.openRegistration('service',registrationTicket,registrationEpoch),
+      cancelRegistration:()=>this.cancelRegistration(registrationTicket,registrationEpoch),
+      submitRegistration:()=>this.submitRegistration(registrationTicket,registrationEpoch),
+      setRegistrationKey:registrationEdit('key'),setRegistrationName:registrationEdit('name'),setRegistrationRealms:registrationEdit('realms'),
+      setRegistrationRepository:registrationEdit('repository_url'),setRegistrationHome:registrationEdit('home_url'),
+      setRegistrationMaintainer:registrationEdit('maintainer'),setRegistrationDiscovery:registrationEdit('discovery_url'),
+      setRegistrationEndpoint:registrationEdit('endpoint_url'),
+      setRegistrationOffline:e=>this.editRegistration('offline_capable',e.target.value==='yes',registrationTicket,registrationEpoch),
       contractsAppsTab:S.contractsTab==='apps',contractsServicesTab:S.contractsTab==='services',contractsLibraryTab:S.contractsTab==='library',
       showContractApps:()=>this.setContractTab('apps'),showContractServices:()=>this.setContractTab('services'),
       showContractLibrary:()=>this.setContractTab('library'),
       contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value}),clearContractsSearch:()=>this.setState({contractsSearch:''}),
       contractsSearchLabel:S.contractsTab==='library'?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
-      contractsStatusText:registryReady?'Read-only registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
+      contractsStatusText:registryReady?'Registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
         !S.session?'Sign in to read your registry. No example records are substituted.':
         navigator.onLine===false?'Registry unavailable while offline. Connect and refresh.':
         S.contractsStatus==='loading'?'Loading registered apps and services…':S.contractsMessage||'Registry unavailable. Refresh to try again.',
