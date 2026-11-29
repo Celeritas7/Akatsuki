@@ -80,7 +80,8 @@
     const app = opts.app || 'akatsuki';
     let host = null, root = null, sheet = null;
     let folderId = null, editor = null, renderVersion = 0, sourceTask = null;
-    function navigate(folder, form = null) { folderId = folder; editor = form; render(); }
+    const active=()=>typeof opts.isCurrent!=='function'||opts.isCurrent();
+    function navigate(folder, form = null) { if(!active()||!sheet)return;folderId=folder;editor=form;render(); }
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
     async function pushState() {
@@ -91,38 +92,45 @@
       return { can: true, reg, sub, perm: Notification.permission };
     }
     async function turnOn(msg) {
+      if(!active())return;
       msg.textContent = ''; msg.className = 'msg';
       try {
-        const st = await pushState(); if (!st.can) throw new Error(st.why);
+        const st=await pushState();if(!active())return;if(!st.can)throw Error(st.why);
         if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser settings.');
-        const { data: pub, error } = await supabase.rpc('akatsuki_vapid_public'); if (error) throw error;
+        if(!active())return;
+        const { data: pub, error } = await supabase.rpc('akatsuki_vapid_public'); if(!active())return;if(error)throw error;
         if (!pub) throw new Error('The hub has no push key yet. Try again in a minute.');
         const sub = st.sub || await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(pub) });
-        const j = sub.toJSON();
+        if(!active())return;
+        const j=sub.toJSON();
         const device = (navigator.userAgentData && navigator.userAgentData.platform) || (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Desktop');
         const r = await supabase.rpc('akatsuki_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_device: device });
+        if(!active())return;
         if (r.error) throw r.error;
         msg.className = 'msg ok'; msg.textContent = 'On for this device.'; render();
       } catch (e) { msg.textContent = e.message || String(e); }
     }
     async function test(msg) {
+      if(!active())return;
       msg.textContent = ''; msg.className = 'msg';
       const { data, error } = await supabase.functions.invoke('akatsuki-broadcast-push', { body: { test: true } });
       if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch { /* keep */ } msg.textContent = m; return; }
       msg.className = 'msg ok'; msg.textContent = `Sent to ${data.delivered} of ${data.devices} device(s).` + (data.errors?.length ? ' ' + data.errors.join('; ') : '');
     }
     async function turnOff(msg) {
-      const st = await pushState(); if (!st.can || !st.sub) return;
-      const endpoint = st.sub.endpoint; await st.sub.unsubscribe();
-      await supabase.from('akatsuki_push_subscriptions').delete().eq('endpoint', endpoint);
+      if(!active())return;
+      const st=await pushState();if(!active()||!st.can||!st.sub)return;
+      const endpoint=st.sub.endpoint;await st.sub.unsubscribe();
+      if(!active())return;
+      await supabase.from('akatsuki_push_subscriptions').delete().eq('endpoint',endpoint);
       msg.className = 'msg'; msg.textContent = 'Off for this device.'; render();
     }
 
     async function render() {
-      if (!sheet) return;
+      if(!active()||!sheet)return;
       const version = ++renderVersion;
       const box = sheet.querySelector('.box'); box.replaceChildren();
-      const current = () => sheet && version === renderVersion;
+      const current=()=>active()&&sheet&&version===renderVersion;
       const back = el('button', 'small', editor ? '← Back to folder' : '← All folders');
       back.onclick = () => navigate(editor ? folderId : null);
       if (folderId && !sourceTask) box.appendChild(back);
@@ -295,6 +303,7 @@
         w.addEventListener('input',updateSummary);
         const addMsg = el('div', 'msg'); const add = el('button', 'primary', editing.id ? 'Save changes' : editing.kind === 'rule' ? 'Add rule' : 'Add task');
         add.onclick = async () => {
+          if(!current())return;
           addMsg.className = 'msg'; addMsg.textContent = '';
           if (!t.value.trim()) { addMsg.textContent = 'Give it a title.'; return; }
           if (when.value === 'arrive') {
@@ -308,6 +317,7 @@
                 ? await supabase.rpc('akatsuki_broadcast_rule_edit', {...args, p_id: editing.id})
                 : await supabase.rpc('akatsuki_broadcast_rule_add', {...args, p_app: app});
             } catch (error) { r = {error}; }
+            if(!current())return;
             add.disabled = false;
             if (r.error) { addMsg.textContent = r.error.message; return; }
             navigate(folderId); return;
@@ -334,6 +344,7 @@
               ({error} = await supabase.rpc('akatsuki_broadcast_manage', {p_id:editing.id,p_action:'edit',p_title:t.value,p_body:b.value,p_due_at:w.value === localInput(new Date(editing.due_at)) ? editing.due_at : new Date(w.value).toISOString(),p_repeat_days:interval}));
             } else ({ error } = await supabase.rpc('akatsuki_broadcast_create', { p_title: t.value, p_body: b.value || null, p_due_at: new Date(w.value).toISOString(), p_app: app, p_category: category.value, p_repeat_days: interval, p_timezone: zone, p_request_id: requestId }));
           } catch (e) { error = e; }
+          if(!current())return;
           add.disabled = false;
           if (error) { addMsg.textContent = error.message; return; }
           if(sourceTask) { close(); opts.onSaved?.(); } else navigate(folderId);
@@ -358,7 +369,7 @@
           const edit = el('button', 'small', 'Edit');
           edit.onclick = () => navigate('general', {...r, kind:'arrival'});
           const c = el('button', 'small', 'Cancel');
-          c.onclick = async () => { if (!confirm(`Stop "${r.title}"?`)) return; const { error } = await supabase.rpc('akatsuki_broadcast_rule_cancel', { p_id: r.id }); if (error) alert(error.message); render(); };
+          c.onclick=async()=>{if(!current()||!confirm(`Stop "${r.title}"?`)||!current())return;const {error}=await supabase.rpc('akatsuki_broadcast_rule_cancel',{p_id:r.id});if(!current())return;if(error)alert(error.message);render();};
           controls.append(edit, c); tx.appendChild(controls); it.append(tx); box.appendChild(it);
         }
       }
@@ -380,11 +391,12 @@
           for (const [action, label] of [[r.state === 'paused' ? 'resume' : 'pause', r.state === 'paused' ? 'Resume' : 'Pause'], ['delete', 'Delete']]) {
             const control = el('button', 'small', label);
             control.onclick = async () => {
-              if (action === 'delete' && !confirm(`Delete "${r.title}" and stop its future reminders?`)) return;
+              if(!current()||(action==='delete'&&!confirm(`Delete "${r.title}" and stop its future reminders?`))||!current())return;
               control.disabled = true;
               try {
                 const {error} = await supabase.rpc('akatsuki_broadcast_manage', {p_id:r.id,p_action:action});
-                if (error) throw error;
+                if(!current())return;
+                if(error)throw error;
                 render();
               } catch (e) { itemError.textContent = e.message; control.disabled = false; }
             };
@@ -394,7 +406,7 @@
           const change = el('select'); change.setAttribute('aria-label', `Move ${r.title} to folder`);
           for (const [value, folderLabel] of Object.entries(CATEGORIES)) { const o = el('option', null, folderLabel); o.value = value; change.appendChild(o); }
           change.value = r.category || 'general';
-          change.onchange = async () => { change.disabled = true; const {error} = await supabase.rpc('akatsuki_broadcast_category', {p_id:r.id,p_category:change.value}); if(error) alert(error.message); render(); };
+          change.onchange=async()=>{if(!current())return;change.disabled=true;const {error}=await supabase.rpc('akatsuki_broadcast_category',{p_id:r.id,p_category:change.value});if(!current())return;if(error)alert(error.message);render();};
           tx.appendChild(change);
           tx.append(actions, itemError); it.append(tx); items.appendChild(it);
         }
@@ -442,6 +454,7 @@
       if (settingResult.error) settingMsg.textContent=settingResult.error.message;
       const saveSettings=el('button','small','Save snooze setting');
       saveSettings.onclick=async()=>{
+        if(!current())return;
         const minutes=Number(defaultMinutes.value);
         if (!Number.isInteger(minutes)||minutes<1||minutes>10080) {settingMsg.textContent='Choose 1–10080 minutes.';return;}
         saveSettings.disabled=true;settingMsg.textContent='';
@@ -467,6 +480,7 @@
     }
 
     function open() {
+      if(!active()||!root)return;
       sourceTask=null;
       if (sheet) return;
       sheet = el('div', 'sheet'); sheet.appendChild(el('div', 'box'));
@@ -477,8 +491,8 @@
 
     return {
       mount() {
-        if (host) return this;
-        host = document.createElement('div'); host.setAttribute('data-akatsuki-broadcast-panel', '');
+        if(host||!active())return this;
+        host=document.createElement('div'); host.setAttribute('data-akatsuki-broadcast-panel', '');
         root = host.attachShadow({ mode: 'open' });
         const s = document.createElement('style'); s.textContent = CSS; root.appendChild(s);
         const fab = el('button', 'fab', '📣'); fab.title = 'Broadcasts'; fab.setAttribute('aria-label', 'Broadcasts');
@@ -489,24 +503,26 @@
         return this;
       },
       unmount() { ++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
-      openNew() { this.mount(); if(sheet) close(); open(); navigate('general',{kind:'task'}); },
+      openNew() { if(!active())return;this.mount();if(sheet)close();open();navigate('general',{kind:'task'}); },
       async openTask(seed) {
+        if(!active())return;
         if(seed.sourceTaskId==null || !String(seed.sourceTaskId).trim()) throw new Error('Task ID required');
         this.mount();close();open();
         const version=++renderVersion;const box=sheet.querySelector('.box');box.replaceChildren(el('div','muted','Loading task status…'));
         try {
           const {data:status,error}=await supabase.from('akatsuki_task_status').select('*').eq('source_app',app).eq('source_task_id',String(seed.sourceTaskId)).maybeSingle();if(error) throw error;
-          if(!sheet||version!==renderVersion)return;
+          if(!active()||!sheet||version!==renderVersion)return;
           let row=null,c=null;
           if(status?.occurrence_id && ['scheduled','pending','snoozed','paused','waiting_for_conditions'].includes(status.status)) {
             const result=await supabase.from('akatsuki_broadcasts').select('*').eq('id',status.occurrence_id).maybeSingle();if(result.error)throw result.error;row=result.data;
             if(!row || !['scheduled','paused'].includes(row.state))throw new Error('Task changed. Close and reopen to refresh.');
+            if(!active()||!sheet||version!==renderVersion)return;
             const cr=await supabase.from('akatsuki_task_conditions').select('*').eq('task_id',status.id).maybeSingle();if(cr.error)throw cr.error;c=cr.data;
           }
-          if(!sheet||version!==renderVersion)return;
+          if(!active()||!sheet||version!==renderVersion)return;
           sourceTask={...seed,sourceTaskId:String(seed.sourceTaskId),status:status?.status,last_result:status?.last_result};
           navigate(row?.category||seed.category||'general',row?{...row,conditions:c,kind:'task'}:{title:seed.title,body:seed.body||'',kind:'task'});
-        } catch(error) { if(sheet&&version===renderVersion){box.replaceChildren(el('div','msg',error.message||String(error)));const back=el('button',null,'Close');back.onclick=close;box.appendChild(back);} }
+        } catch(error) { if(active()&&sheet&&version===renderVersion){box.replaceChildren(el('div','msg',error.message||String(error)));const back=el('button',null,'Close');back.onclick=close;box.appendChild(back);} }
       },
       open, close
     };

@@ -18,7 +18,7 @@
  */
 (function () {
   const DEF = { enabled: true, radius_m: 70, dwell_s: 240, accuracy_max_m: 150, stale_s: 120, heartbeat_s: 120, readopt_s: 600, tick_s: 20 };
-  const BUILD = 'akatsuki-location-2026-10-14';
+  const BUILD = 'akatsuki-location-2026-11-29-ui-r1a';
   const r4 = (n) => Math.round(n * 1e4) / 1e4;
   const iso = (t) => new Date(t).toISOString();
   const dist = (a, b) => {
@@ -45,23 +45,28 @@
     let cov = { since: 0, lastTick: 0, lastSent: 0 };
     let lastTick = 0;
 
-    const rpc = async (fn, args) => {
-      const { data, error } = await sb.rpc(fn, args);
-      if (error) { log(fn, error.code, error.message); cb.onError && cb.onError(fn, error); return undefined; }
-      return data;
+    const active=()=>!stopped&&(typeof cb.isCurrent!=='function'||cb.isCurrent());
+    const rpc=async(fn,args)=>{
+      if(!active())return undefined;
+      try {
+        const {data,error}=await sb.rpc(fn,args);
+        if(!active())return undefined;
+        if(error){log(fn,error.code,error.message);cb.onError?.(fn,error);return undefined;}
+        return data;
+      }catch(e){if(active()){log(fn,e.code,e.message);cb.onError?.(fn,e);}return undefined;}
     };
     const anchorAt = (f) => { st = { ...st, anchor: { lat: f.lat, lng: f.lng }, since: f.t, lastIn: f.t, open: false, misses: 0, lastBeat: 0 }; };
     const closeOpen = async (reason) => {
       if (!st.open) return;
       st.open = false;
       await rpc('akatsuki_visit_close', { p_device: device, p_since: iso(st.since), p_until: iso(st.lastIn), p_reason: reason });
-      cb.onVisitClose && cb.onVisitClose({ device, since: iso(st.since), until: iso(st.lastIn), reason });
+      if(active())cb.onVisitClose?.({device,since:iso(st.since),until:iso(st.lastIn),reason});
     };
-    const markCoverage = (until) => cov.since &&
+    const markCoverage = (until) => active() && cov.since &&
       rpc('akatsuki_coverage_mark', { p_device: device, p_app: app, p_since: iso(cov.since), p_until: iso(until) });
 
     async function tick() {
-      if (stopped || busy || !cfg.enabled) return;
+      if(!active()||busy||!cfg.enabled)return;
       busy = true;
       try {
         const now = Date.now();
@@ -71,12 +76,15 @@
         const blind = !fix || now - fix.t > cfg.readopt_s * 1000;
         if (cov.since && (frozen || blind)) {
           await closeOpen('gap');
+          if(!active())return;
           await markCoverage(frozen ? cov.lastTick : Math.max(cov.since, fix ? fix.t : cov.since));
+          if(!active())return;
           cov = { since: 0, lastTick: 0, lastSent: 0 };
           st.anchor = null;
         }
         if (blind) return;                            // not watching: no coverage until a fresh fix
         if (!cov.since) { cov.since = now; cov.lastSent = now; await markCoverage(now); }
+        if(!active())return;
         cov.lastTick = now;
         if (now - cov.lastSent > 60000) { cov.lastSent = now; markCoverage(now); }
 
@@ -89,6 +97,7 @@
           if (!st.resumeTried) {
             st.resumeTried = true;
             const r = await rpc('akatsuki_visit_resume', { p_device: device, p_lat: f.lat, p_lng: f.lng, p_acc_m: Math.round(f.acc) });
+            if(!active())return;
             if (r && r.since) {
               st = { ...st, anchor: { lat: r.lat, lng: r.lng }, since: Date.parse(r.since), lastIn: f.t, open: true, misses: 0, lastBeat: 0 };
               log('continued visit', r.since);
@@ -104,6 +113,7 @@
           st.misses += 1;
           if (st.misses < 2) return;                  // two distinct fixes outside = left
           await closeOpen('left');
+          if(!active())return;
           anchorAt(f);
           return;
         }
@@ -118,6 +128,7 @@
             p_device: device, p_since: iso(st.since), p_last_seen: iso(st.lastIn),
             p_lat: r4(st.anchor.lat), p_lng: r4(st.anchor.lng), p_radius_m: R, p_acc_m: Math.round(f.acc), p_app: app,
           });
+          if(!active())return;
           if (r) {
             st.open = true; st.lastBeat = now;
             cb.onVisitOpen && cb.onVisitOpen({ device, since: iso(st.since), anchor_id: r.anchor_id, place_id: r.place_id, status: r.status });
@@ -134,31 +145,36 @@
 
     (async () => {
       const { data } = await sb.from('akatsuki_stop_settings').select('*').maybeSingle();
+      if(!active())return;
       if (data) cfg = { ...DEF, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v != null)) };
       if (!cfg.enabled) { log('disabled in akatsuki_stop_settings'); return; }
       await rpc('akatsuki_device_register', { p_id: device, p_app: app, p_label: null });
+      if(!active())return;
       if (!('geolocation' in navigator)) { log('no geolocation'); return; }
       watchId = navigator.geolocation.watchPosition(
-        (p) => { fix = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: p.timestamp || Date.now() }; },
-        (e) => { log('watch error', e.code, e.message); cb.onError && cb.onError('watchPosition', e); },
+        (p)=>{if(active())fix={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,t:p.timestamp||Date.now()};},
+        (e)=>{if(active()){log('watch error',e.code,e.message);cb.onError?.('watchPosition',e);}},
         { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+      if(!active()){if(watchId!=null)navigator.geolocation.clearWatch(watchId);return;}
       document.addEventListener('visibilitychange', onVis);
       window.addEventListener('pagehide', onHide);
       iv = setInterval(tick, cfg.tick_s * 1000);
       log('started', { app, device, radius_m: cfg.radius_m, dwell_s: cfg.dwell_s });
-    })();
+    })().catch(e=>{if(active())cb.onError?.('startup',e);});
 
     return {
       device, build: BUILD,
       state: () => ({ fixAcc: fix ? Math.round(fix.acc) : null, fixAge: fix ? Math.round((Date.now() - fix.t) / 1000) : null,
         anchored: !!st.anchor, anchorSince: st.anchor && st.since ? iso(st.since) : null, open: st.open, since: st.since ? iso(st.since) : null, lastIn: st.lastIn ? iso(st.lastIn) : null, misses: st.misses, cfg }),
-      stop() {
+      stop({flush=true}={}) {
+        if(stopped)return;
+        if(flush&&active()&&cov.since)markCoverage(Date.now());
         stopped = true;
         if (watchId != null) navigator.geolocation.clearWatch(watchId);
         clearInterval(iv);
         document.removeEventListener('visibilitychange', onVis);
         window.removeEventListener('pagehide', onHide);
-        if (cov.since) markCoverage(Date.now());
+        fix=null;st={...st,anchor:null,open:false};cov={since:0,lastTick:0,lastSent:0};
       },
     };
   }
