@@ -110,8 +110,9 @@
     const action=editor?.action,id=editor?.id;
     if(!['submit','review','approve','reject'].includes(action)||typeof id!=='string'||!requestUuid.test(id))
       throw new Error('Invalid request action. Refresh requests.');
-    const note=String(action==='submit'?editor.purpose??'':editor.note??'').trim();
-    if(!note||[...note].length>1000)throw new Error(action==='submit'?'Enter a purpose (1–1000 characters).':'Enter a review or decision note (1–1000 characters).');
+    const input=action==='submit'?editor.purpose:editor.note;
+    const note=typeof input==='string'?input.trim():'';
+    if(!note||[...note].length>1000)throw new Error(action==='submit'?'Enter a purpose (1–1000 characters after trimming whitespace).':'Enter a review or decision note (1–1000 characters after trimming whitespace).');
     if(action!=='submit'){
       const expected=action==='review'?0:1;
       if(editor.revision!==expected)throw new Error('Invalid saved request revision. Refresh requests.');
@@ -137,7 +138,7 @@
     if(code==='23505')return {status:'error',reconcile:true,message:'This request ID or unresolved application/version request already exists. Refresh requests; no record was replaced.'};
     if(code==='40001')return {status:'error',reconcile:true,message:'The saved request changed. Cancel and refresh requests before retrying.'};
     if(code==='55000')return {status:'error',message:'Request transition rejected. Check the saved review and published, non-retired target. A deprecated target can still be rejected.'};
-    if(code==='22023'||code==='22P02')return {status:'error',message:'Request metadata rejected. Check the selected version, scope labels and note.'};
+    if(code==='22023'||code==='22P02')return {status:'error',message:'Request metadata rejected. Check the selected version and scope labels. Purpose and review or decision notes must contain 1–1000 characters after trimming whitespace.'};
     if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete request or version directory unavailable (250-record limit).'};
     if(code==='AK_SCOPE')return {status:'error',message:'Request results could not be verified for this account.'};
     return {status:'error',reconcile:true,message:'Request action was not confirmed. Refresh requests to reconcile the saved state before retrying.'};

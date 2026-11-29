@@ -292,6 +292,25 @@ test('A2C validates request payloads, scope labels, notes and exact revision wit
   assert.equal(view.allowedRequestAction('approve',requestRow({status:'reviewed',revision:1})),true);
   assert.equal(view.allowedRequestAction('reject',requestRow({status:'approved',revision:2})),false);
 });
+
+test('R2C trims required request text consistently for all actions, preserves internal Unicode and counts code points',()=>{
+  const codes=[9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279];
+  const whitespace=codes.map(c=>String.fromCodePoint(c));
+  const pad=whitespace.join('');
+  const meaningful='日本語\tStudy\nमराठी';
+  for(const action of ['submit','review','approve','reject']){
+    const field=action==='submit'?'purpose':'note';
+    const editor=value=>action==='submit'?requestEditor({purpose:value}):{action,id:requestId,revision:action==='review'?0:1,note:value};
+    for(const value of ['',...whitespace,pad,'😀'.repeat(1001),null,undefined,123,{},[]]){
+      assert.throws(()=>view.requestChange(editor(value)),/1–1000 characters after trimming whitespace/);
+    }
+    assert.equal(view.requestChange(editor(pad+meaningful+pad)).payload[field],meaningful);
+    assert.equal(view.requestChange(editor(pad+'😀'.repeat(1000)+pad)).payload[field],'😀'.repeat(1000));
+  }
+  assert.match(view.requestFailure({code:'22023'}).message,/1–1000 characters after trimming whitespace/);
+  assert.equal(view.requestFailure({code:'22023'}).reconcile,undefined);
+});
+
 test('A2C owner-filtered complete request reads and published-only targets fail closed',async()=>{
   const row=requestRow(),c=fixture({[requestsTable]:{data:[row],count:1}});
   assert.equal((await Registry(c,{owner}).listRequests())[0].request_id,requestId);
