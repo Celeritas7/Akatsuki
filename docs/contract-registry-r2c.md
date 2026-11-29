@@ -1,0 +1,13 @@
+# R2C — Access request required-field validation parity
+
+Build R080-R2C. Corrects the Review 2 finding without rewriting the historical A2C migration or any stored request/journal row.
+
+- The existing owner-scoped request RPC now trims the exact ECMAScript WhiteSpace and LineTerminator set (25 code points), not only ordinary spaces. The purpose on submission and note on review, approval and rejection must contain 1–1000 Unicode code points after trimming. Internal whitespace and multilingual text are preserved. Characters outside ECMAScript trim's set are not newly classified as whitespace. The existing JSON payload size/type and scope rules still apply.
+- The UI rejects non-string, empty, whitespace-only and overlength required fields before transport, shows the trimmed-length requirement, and does not truncate pasted text with a UTF-16 maxlength attribute. Validation errors remain editable under R2A. This is not an expansion of Unicode/content moderation or a grant of service access.
+- The additive migration replaces only the existing RPC implementation, keeping its signature, owner checks, locks, revision checks, terminal states, grants, security definer search_path and atomic journal. Direct browser DML remains denied. The historical table checks and all old records are retained deliberately: a legacy pending request can still close with a valid new note without rewriting its earlier purpose or review note. No backfill, new tables, RLS relaxation or real service permission change.
+
+## Acceptance
+
+CI-only pre-migration fixture creates legacy approved and reviewed requests via the previous RPC and snapshots them. Post-migration SQL acceptance compares every historical field/event, exercises each trim code point, mixed whitespace, 1000/1001 supplementary-code-point boundaries, multilingual normalization and atomic failure for submit/review/approve/reject, and closes a legacy pending request without altering the preceding history. Existing A2C/R2B acceptance still covers owner boundaries, revision CAS, terminal decisions, immutable versions, anonymous denial and service metadata preservation.
+
+Node and browser regression tests exercise local validation, non-string input, Unicode length, error feedback, exact normalized transport, and no mutation attempts for invalid fields. The browser uses a synthetic RPC; actual database validation is independently tested in disposable PostgreSQL 17. No production migration or PC recovery is part of this PR. Real Supabase/API and physical-device acceptance remain separately gated. Review 2 correction closure follows R2C; proactive deprecated-target UI remains A3A scope.
