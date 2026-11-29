@@ -1228,14 +1228,15 @@ class Component extends DCLogic {
       const oauthErr=q.get('error_description');
       if(oauthErr)history.replaceState(null,'',location.pathname);
       if(before===this._authEvent)this.acceptSession(session);
-      if(oauthErr && !this.state.session)this.setState({authMsg:'Sign-in failed: '+oauthErr.replace(/\\+/g,' ')});
+      if(oauthErr && !this.state.session)this.setState({authMsg:'Sign-in failed: '+oauthErr.replace(/\+/g,' ')});
     } catch(e) { if(!this._accountStopped)this.setState({authChecked:true,authMsg:'Could not reach Supabase: '+e.message}); }
   }
   async googleSignIn() {
     if (!this.sb) return;
+    const epoch=this._accountEpoch;
     this.setState({ oauthBusy: true, authMsg: '' });
     const { error } = await this.sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
-    if (error) this.setState({ oauthBusy: false, authMsg: /provider is not enabled|Unsupported provider/i.test(error.message) ? 'Google sign-in is not switched on in Supabase yet (Authentication → Providers → Google).' : error.message });
+    if(!this._accountStopped&&epoch===this._accountEpoch&&error)this.setState({ oauthBusy: false, authMsg: /provider is not enabled|Unsupported provider/i.test(error.message) ? 'Google sign-in is not switched on in Supabase yet (Authentication → Providers → Google).' : error.message });
   }
   async loadHealth() {
     const ticket=this.accountTicket(); if(!this.sb||!ticket)return;
@@ -1483,7 +1484,9 @@ class Component extends DCLogic {
   }
   async sendLink() {
     const email = (this.state.authEmail || '').trim(); if (!this.sb || !email) return;
+    const epoch=this._accountEpoch;
     const { error } = await this.sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href.split('#')[0] } });
+    if(this._accountStopped||epoch!==this._accountEpoch)return;
     this.setState({ authMsg: error ? error.message : 'Link sent to ' + email + '. Open it in this browser.' });
   }
   async saveCard(card,ticket=this.accountTicket()) {
@@ -1894,12 +1897,13 @@ class Component extends DCLogic {
         age: ago(v.at), border: rank <= 1 ? 'rgba(239,68,68,.4)' : 'var(--border-color)', resolve: () => this.resolveFinding(v.seq,account) };
     }).sort((x, y) => x.rank - y.rank || y.seq - x.seq);
 
-    const LS = S.loc || 'off';
+    const LS = account?(S.loc||'off'):'off';
     const hm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const placeOf = (v) => v.place_label || v.anchor_label || 'Unnamed spot';
-    const myNow = (S.whereNow || []).find(w => this.locH && w.device === this.locH.device) || (S.whereNow || [])[0];
+    const hereRows=account?(S.whereNow||[]):[];
+    const myNow=hereRows.find(w=>this.locH&&w.device===this.locH.device)||hereRows[0];
     const today = new Date().toDateString();
-    const locVisits = (S.visits || []).map(v => {
+    const locVisits = (account?(S.visits||[]):[]).map(v => {
       const m = Math.max(1, Math.round(((v.until ? Date.parse(v.until) : Date.now()) - Date.parse(v.since)) / 60000));
       const day = new Date(v.since).toDateString() === today ? '' : new Date(v.since).toLocaleDateString([], { weekday: 'short', day: 'numeric' }) + ' ';
       return { place: placeOf(v), dur: (v.until ? '' : 'now · ') + (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0')),
@@ -1907,7 +1911,7 @@ class Component extends DCLogic {
         when: day + hm(v.since) + '–' + (v.until ? hm(v.until) : 'now') + (v.end_reason === 'gap' ? ' (signal lost)' : ''),
         from: v.source_app === 'akatsuki' ? 'recorded here' : 'via ' + v.source_app };
     });
-    const ds = this.locH ? this.locH.state() : null;
+    const ds = account&&this.locH ? this.locH.state() : null;
     const maxAcc = ds ? ds.cfg.accuracy_max_m : 150;
     const fixText = !ds ? '' : ds.fixAcc == null ? 'No GPS fix yet.'
       : `GPS ±${ds.fixAcc} m, ${ds.fixAge}s ago` + (ds.fixAcc > maxAcc ? ` — too rough (needs ≤${maxAcc} m), ignored.` : ds.anchorSince ? ` · still here since ${hm(ds.anchorSince)}.` : '.');
@@ -1921,7 +1925,7 @@ class Component extends DCLogic {
         : 'Off on this device. Turn on to record visits.',
       locCanToggle: !!S.session && LS !== 'unsupported',
       locButton: LS === 'on' ? 'Turn off' : 'Turn on',
-      locToggle: () => LS === 'on' ? this.locStop(true) : this.locStart(),
+      locToggle: () => {if(this.accountCurrent(account))return LS==='on'?this.locStop(true):this.locStart();},
       locVisits, locVisitsEmpty: !!S.session && locVisits.length === 0,
       locVisitsEmptyText: S.visitsErr ? 'Could not read visits: ' + S.visitsErr : S.visits ? 'No visits in the last 30 days.' : 'Loading…'
     };
@@ -1932,12 +1936,12 @@ class Component extends DCLogic {
       nameOpen: !!S.nameOpen, nameBusy: !!S.nameBusy,
       nameTitle: !myNow ? '' : myNow.place_id ? `Rename this spot (now ${placeOf(myNow)})` : 'Name this spot',
       nameSub: !myNow ? '' : `here since ${hm(myNow.since)} · ${String(myNow.device).startsWith('ot:') ? 'phone (OwnTracks)' : this.locH && myNow.device === this.locH.device ? 'this device' : 'another device'}`,
-      namePlaces: (S.places || []).map(p => ({ label: p.label, cls: p.class, pick: () => this.placeHere(p.id,false,account),
+      namePlaces: (account?(S.places||[]):[]).map(p => ({ label: p.label, cls: p.class, pick: () => this.placeHere(p.id,false,account),
         border: myNow && p.id === myNow.place_id ? '#f97316' : 'var(--border-color)' })),
       nameClasses: (S.placeClasses || ['home', 'office', 'transit', 'cafe', 'out']).map(v => ({ v })),
       nameLabel: S.nameLabel || '', nameClass: S.nameClass || 'home',
-      setNameLabel: (e) => this.setState({ nameLabel: e.target.value }),
-      setNameClass: (e) => this.setState({ nameClass: e.target.value }),
+      setNameLabel:e=>{if(this.accountCurrent(account))this.setState({nameLabel:e.target.value});},
+      setNameClass:e=>{if(this.accountCurrent(account))this.setState({nameClass:e.target.value});},
       nameKey: (e) => { if (e.key === 'Enter') this.placeHere(null,false,account); },
       nameSave: () => this.placeHere(null,false,account),
       nameCancel: () => this.setState({ nameOpen: false, nameMsg: '', nameFar: null }),

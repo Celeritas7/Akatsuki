@@ -1,0 +1,9 @@
+# UI-R1A — Account-transition isolation
+Review 1 correction. Browser-only changes; no SQL, migration, credential, service access, or recovery changes.
+
+- A single Hub account epoch invalidates legacy reads and write acknowledgements, including A→B→A. Auth callbacks reset state synchronously and schedule subsequent API work outside the callback. Same-owner refresh does not reset drafts or restart workers.
+- Hub, health and place reads use explicit owner filters where the schema exposes user_id; view reads retain their existing RLS-backed contracts and are fenced by the account epoch. Hub records are not replaced by demonstration cards when a configured account is loading or unavailable. Existing unconfigured demo mode remains.
+- Clear the previous account's Hub cards, sources, links, health, visit data, registration/place drafts, local Channel state, reminder panel, and alarm overlay. Start new alarm/location work only for the current account. Legacy writes retain existing owner-checked RPCs, and app-card upsert explicitly supplies the captured owner.
+- Shared alarm stop invalidates outstanding reads/actions/receipts, cancels timers, closes BroadcastChannel, restores scrolling and permits restart. The Hub additionally checks the feed's owner; existing external callers may continue using start()/stop() without options.
+- Shared location stop prevents a late settings or device-registration response from restarting tracking, ignores late fixes/callbacks, and permits normal explicit-stop coverage flushing. Account replacement/unmount does not send an old coverage interval. Already-dispatched network requests are not retroactively cancelled; server-side RLS/RPC authorization remains authoritative.
+- No automatic push-subscription migration/revocation or changes to external app lifecycle in this phase. Real account and device verification remain pending. UI-R1B is separate.

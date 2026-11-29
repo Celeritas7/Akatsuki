@@ -18,7 +18,7 @@
  */
 (function () {
   const DEF = { enabled: true, radius_m: 70, dwell_s: 240, accuracy_max_m: 150, stale_s: 120, heartbeat_s: 120, readopt_s: 600, tick_s: 20 };
-  const BUILD = 'akatsuki-location-2026-10-14';
+  const BUILD = 'akatsuki-location-2026-11-29-ui-r1a';
   const r4 = (n) => Math.round(n * 1e4) / 1e4;
   const iso = (t) => new Date(t).toISOString();
   const dist = (a, b) => {
@@ -78,6 +78,7 @@
           await closeOpen('gap');
           if(!active())return;
           await markCoverage(frozen ? cov.lastTick : Math.max(cov.since, fix ? fix.t : cov.since));
+          if(!active())return;
           cov = { since: 0, lastTick: 0, lastSent: 0 };
           st.anchor = null;
         }

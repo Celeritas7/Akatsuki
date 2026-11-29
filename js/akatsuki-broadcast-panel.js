@@ -522,7 +522,7 @@
           if(!active()||!sheet||version!==renderVersion)return;
           sourceTask={...seed,sourceTaskId:String(seed.sourceTaskId),status:status?.status,last_result:status?.last_result};
           navigate(row?.category||seed.category||'general',row?{...row,conditions:c,kind:'task'}:{title:seed.title,body:seed.body||'',kind:'task'});
-        } catch(error) { if(sheet&&version===renderVersion){box.replaceChildren(el('div','msg',error.message||String(error)));const back=el('button',null,'Close');back.onclick=close;box.appendChild(back);} }
+        } catch(error) { if(active()&&sheet&&version===renderVersion){box.replaceChildren(el('div','msg',error.message||String(error)));const back=el('button',null,'Close');back.onclick=close;box.appendChild(back);} }
       },
       open, close
     };

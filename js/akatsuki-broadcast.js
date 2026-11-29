@@ -178,7 +178,7 @@
     }
 
     async function act(b, call, err, row) {
-      if(!active()||busy||!row.isConnected||!rows.includes(b))return;
+      if(!active()||busy||!row.isConnected||!due().some(r=>r.id===b.id&&r.show_at===b.show_at))return;
       const g=generation;
       busy = true; ++readVersion; err.textContent = ''; row.querySelectorAll('button').forEach(x => (x.disabled = true));
       try {
