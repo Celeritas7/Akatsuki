@@ -4,7 +4,7 @@ try { importScripts('./js/config.js'); } catch (e) { console.warn('[akatsuki sw]
 const CACHE = 'akatsuki-' + (self.AKATSUKI_BUILD || 'dev');
 const DS = '_ds/scriptura-design-system-72b4840c-4eb9-43ac-b161-8ce4436f9707';
 const SHELL = [
-  './', './index.html', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js',
+  './', './index.html', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js', './js/akatsuki-today.js', './js/akatsuki-contract-registry.js', './js/akatsuki-contracts-view.js',
   DS + '/styles.css', DS + '/_ds_bundle.js', DS + '/tokens/fonts.css', DS + '/tokens/colors.css', DS + '/tokens/typography.css', DS + '/tokens/spacing.css', DS + '/tokens/effects.css',
   './assets/favicon.png', './assets/apple-touch-icon.png', './assets/logo-moon-3a.png', './assets/icon-192.png', './assets/icon-512.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0'

@@ -473,7 +473,7 @@
       sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
       folderId = null; editor = null; root.appendChild(sheet); render();
     }
-    function close() { sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; } }
+    function close() { sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
 
     return {
       mount() {
@@ -488,7 +488,8 @@
         if (location.hash === '#broadcast') open();
         return this;
       },
-      unmount() { if (host) host.remove(); host = null; root = null; sheet = null; },
+      unmount() { ++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
+      openNew() { this.mount(); if(sheet) close(); open(); navigate('general',{kind:'task'}); },
       async openTask(seed) {
         if(seed.sourceTaskId==null || !String(seed.sourceTaskId).trim()) throw new Error('Task ID required');
         this.mount();close();open();
