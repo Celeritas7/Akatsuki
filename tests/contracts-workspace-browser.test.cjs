@@ -23,12 +23,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         akatsuki_contract_apps:[{user_id:owner,app_key:'fixture-app',name:'Fixture App',lifecycle:'proposed',offline_capable:true}],
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
         akatsuki_contract_requests:[],
+        akatsuki_contract_dependencies:[],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification_text:'{"resources": ["fixture-resource"]}',specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
       // Synthetic fixture only: let the review compare unrelated metadata byte-for-byte.
       window.fixtureRegistryMetadata=()=>JSON.parse(JSON.stringify({
         apps:data.akatsuki_contract_apps,services:data.akatsuki_contract_services,versions:data.akatsuki_contract_versions
       }));
+      window.fixtureCompatibilityEvidence=()=>{
+        const versions=data.akatsuki_contract_versions;
+        for(const [v,operations] of [['1.2.0',['content.read','progress.read_own']],['1.10.0',['content.read']],['2.0.0',['content.read','progress.read_own']]]){
+          versions.push({user_id:owner,service_key:'new-service',contract_key:'compat-contract',version:v,lifecycle:'published',
+            specification_text:JSON.stringify({operations,auth_modes:['user-jwt']}),specification_sha256:'c'.repeat(64),revision:2,
+            reviewed_at:'2026-11-29T01:00:00Z',reviewed_sha256:'c'.repeat(64)});
+        }
+      };
       const targetEligible=(row)=>data.akatsuki_contract_apps.some(a=>a.user_id===owner&&a.app_key===row.app_key&&a.lifecycle!=='retired')&&
         data.akatsuki_contract_services.some(s=>s.user_id===owner&&s.service_key===row.service_key&&s.lifecycle!=='retired')&&
         data.akatsuki_contract_versions.some(v=>v.user_id===owner&&v.service_key===row.service_key&&v.contract_key===row.contract_key&&v.version===row.version&&v.lifecycle==='published');
@@ -49,6 +58,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
               if(table==='akatsuki_task_status'&&fixtureReminderMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_version_text'&&window.fixtureExactMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
+              if(table==='akatsuki_contract_dependencies'&&window.fixtureDependencyMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_requests'&&window.fixtureAccessTableMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               const rows=(data[source]||[]).filter(r=>filters.every(f=>f(r)));
               return Promise.resolve({data:rows,error:null,count:count?rows.length:null}).then(resolve,reject);
@@ -62,6 +72,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
           if(await options.accessToken()!=='fixture-token')throw Error('Unexpected account token');
           fixtureWrites.push(name);
           if(window.fixtureDelayNext===name){window.fixtureDelayNext=null;await new Promise(resolve=>{window.fixtureReleaseWrite=()=>{window.fixtureReleaseWrite=null;resolve();};});}
+          if(name==='akatsuki_contract_dependency_change'){
+            const {p_action:action,p_expected_revision:revision,p_metadata:m}=args;
+            const rows=data.akatsuki_contract_dependencies;
+            let row=rows.find(d=>d.app_key===m.app_key&&d.service_key===m.service_key&&d.contract_key===m.contract_key);
+            if(action==='create'){
+              if(row)return {error:{code:'23505'}};
+              row={...m,user_id:owner,revision:0};rows.push(row);
+            }else{
+              if(!row||row.revision!==revision)return {error:{code:'40001'}};
+              Object.assign(row,m,{revision:revision+1});
+            }
+            return {data:{action,app_key:row.app_key,service_key:row.service_key,contract_key:row.contract_key,revision:row.revision}};
+          }
           if(name==='akatsuki_contract_request_change'){
             if(window.fixtureAccessMissing)return {error:{code:'PGRST202'}};
             const {p_action:action,p_request_id:request_id,p_expected_revision:revision,p_payload:payload}=args;
@@ -476,8 +499,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     // The server rejects approval after deprecation. This exercises the existing
     // explicit error/rejection path; UI eligibility presentation is not claimed.
     await blocked.getByRole('button',{name:'Approve in registry'}).click();
-    await note.fill('Attempt after deprecation');await requestForm.getByRole('button',{name:'Confirm registry approval'}).click();
-    await access.getByText(/Request transition rejected/).waitFor();
+    await access.getByText(/Target is no longer published/).waitFor();
+    assert.equal(await requestForm.getByRole('button',{name:'Confirm registry approval'}).isDisabled(),true);
     await blocked.getByText('Status: reviewed · Revision 1',{exact:true}).waitFor();
     await requestForm.getByRole('button',{name:'Cancel request action'}).click();
     await blocked.getByRole('button',{name:'Reject in registry'}).click();
@@ -489,7 +512,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await integrated.getByText('Status: approved · Revision 2',{exact:true}).waitFor();
     await blocked.getByText('Status: rejected · Revision 2',{exact:true}).waitFor();
     await fits('Integrated request history 320');
-    assert.equal(await page.evaluate(()=>fixtureWrites.length),29);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),28);
     // R2A: protect an unsaved editor, then a delayed registration and its acknowledgement.
     await tabs.getByRole('button',{name:'Applications',exact:true}).click();
     await page.getByRole('button',{name:'Register application',exact:true}).click();
@@ -556,7 +579,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await heading('Lost Ack App').waitFor();
     await page.getByText(/Previous write was not confirmed/).waitFor();
     assert.equal(await page.evaluate(()=>fixtureWrites.length),countBeforeReconcile);
-    assert.equal(countBeforeReconcile,33);
+    assert.equal(countBeforeReconcile,32);
     await tabs.getByRole('button',{name:'Services',exact:true}).click();
     await page.getByRole('button',{name:'Register service',exact:true}).click();
     await key.fill('cancel-offline');
@@ -565,7 +588,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await protection.waitFor({state:'hidden'});
     await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true});window.dispatchEvent(new Event('online'));});
     await heading('New Service').waitFor();
-    assert.equal(await form.count(),0);assert.equal(await page.evaluate(()=>fixtureWrites.length),33);
+    assert.equal(await form.count(),0);assert.equal(await page.evaluate(()=>fixtureWrites.length),32);
     await fits('R2A editor protection 320');
     console.log('PASS R2A real runtime: one active editor, pending registration/version/request locks, offline draft recovery and cancellation, lost acknowledgement reconciliation');
     // R2B transport fixture: retain exact text, not JS numeric values. SQL
@@ -672,6 +695,94 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await exactCard.locator('pre').innerText(),exactSpec);
     await fits('Review 2 correction closure');
     console.log('PASS Review 2 correction closure: exact published target, invalid note retention, editor lock, lost decision acknowledgement reconciliation, no duplicate mutation or specification change');
+
+    // A3A: explicit synthetic evidence and actual dependency workspace runtime.
+    // No real downstream service is contacted.
+    await page.evaluate(()=>window.fixtureCompatibilityEvidence());
+    await tabs.getByRole('button',{name:'Dependencies',exact:true}).click();
+    const deps=page.getByRole('region',{name:'Dependency workspace'});
+    const depService=deps.getByLabel('Dependency service');
+    const depForm=deps.getByRole('region',{name:'Dependency editor'});
+    const impact=deps.getByRole('region',{name:'Version impact'});
+    await depService.selectOption('new-service');
+    await deps.getByText('No dependencies declared.',{exact:true}).waitFor();
+    const depWriteStart=await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_dependency_change').length);
+    const createDep=async(appKey,contractKey,auth,optional)=>{
+      await deps.getByRole('button',{name:'New dependency',exact:true}).click();
+      await depForm.getByLabel('Dependent application').selectOption(appKey);
+      await depForm.getByLabel('Contract key',{exact:true}).fill(contractKey);
+      await depForm.getByLabel('Authentication mode (declared label)').fill(auth);
+      await depForm.getByLabel('Required operations (one per line)').fill('content.read');
+      await depForm.getByLabel('Optional operations (one per line)').fill(optional);
+    };
+    const saveDep=depForm.getByRole('button',{name:'Save dependency',exact:true});
+    await createDep('new-app','compat-contract','user-jwt','progress.read_own');
+    await depForm.getByLabel('Maximum version (exclusive)').fill('1.0.0');
+    await saveDep.click();await deps.getByText(/Minimum version must be lower/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_dependency_change').length),depWriteStart);
+    assert.equal(await tabs.getByRole('button',{name:'Access requests',exact:true}).isDisabled(),true);
+    assert.equal(await refreshRegistry.isDisabled(),true);
+    await depForm.getByLabel('Maximum version (exclusive)').fill('2.0.0');
+    await depForm.getByLabel('Offline fallback').selectOption('yes');
+    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_dependency_change');
+    await saveDep.click();await page.waitForFunction(()=>typeof window.fixtureReleaseWrite==='function');
+    assert.equal(await depForm.getByRole('button',{name:'Cancel dependency editor'}).isDisabled(),true);
+    await page.evaluate(()=>window.fixtureReleaseWrite());
+    const primary=deps.getByRole('article').filter({has:heading('New App → compat-contract')});
+    await primary.getByText('Compatibility: compatible',{exact:true}).waitFor();
+    await primary.getByText('Suggested version: 1.2.0',{exact:true}).waitFor();
+
+    await createDep('protected-app','compat-contract','public','');await saveDep.click();
+    const wrongAuth=deps.getByRole('article').filter({has:heading('Protected App → compat-contract')});
+    await wrongAuth.getByText('Compatibility: incompatible',{exact:true}).waitFor();
+    await createDep('new-app','guarded-contract','user-jwt','');await saveDep.click();
+    const unknownDep=deps.getByRole('article').filter({has:heading('New App → guarded-contract')});
+    await unknownDep.getByText('Compatibility: unknown',{exact:true}).waitFor();
+    await impact.getByLabel('Compare published or deprecated version').selectOption('compat-contract@1.10.0');
+    await impact.getByText(/2 declared active dependent application\(s\); 2 need attention/).waitFor();
+    await impact.getByText(/New App \(new-app\).*degraded/).waitFor();
+    await impact.getByText(/Protected App \(protected-app\).*incompatible/).waitFor();
+
+    // A publication lifecycle change is reflected by a fresh evidence read.
+    await tabs.getByRole('button',{name:'Manage versions',exact:true}).click();
+    await manager.getByLabel('Manage service').selectOption('new-service');
+    const compatVersion=manager.getByRole('article').filter({has:heading('compat-contract · v1.2.0')});
+    await compatVersion.getByRole('button',{name:'Deprecate version'}).click();
+    await editor.getByRole('button',{name:'Confirm deprecation'}).click();
+    await compatVersion.getByText(/deprecated · Revision 3/).waitFor();
+    await tabs.getByRole('button',{name:'Dependencies',exact:true}).click();
+    await depService.selectOption('new-service');
+    await primary.getByText('Compatibility: degraded',{exact:true}).waitFor();
+    await primary.getByText('Suggested version: 1.10.0',{exact:true}).waitFor();
+    await impact.getByLabel('Compare published or deprecated version').selectOption('compat-contract@1.2.0');
+    await impact.getByText(/2 declared active dependent application\(s\); 2 need attention/).waitFor();
+
+    await primary.getByRole('button',{name:'Edit dependency'}).click();
+    assert.equal(await depForm.getByLabel('Contract key',{exact:true}).isDisabled(),true);
+    await depForm.getByLabel('Optional operations (one per line)').fill('');
+    await saveDep.click();await primary.getByText('Compatibility: compatible',{exact:true}).waitFor();
+    await primary.getByText('Suggested version: 1.10.0',{exact:true}).waitFor();
+    await primary.getByRole('button',{name:'Edit dependency'}).click();
+    await depForm.getByLabel('Dependency state').selectOption('no');
+    await saveDep.click();await primary.getByText('Compatibility: inactive',{exact:true}).waitFor();
+
+    await page.evaluate(()=>window.fixtureExactMissing=true);
+    await deps.getByRole('button',{name:'Refresh dependencies',exact:true}).click();
+    await deps.getByText(/Exact contract evidence unavailable; compatibility is unknown/).waitFor();
+    await wrongAuth.getByText('Compatibility: unknown',{exact:true}).waitFor();
+    await page.evaluate(()=>window.fixtureExactMissing=false);
+    await deps.getByRole('button',{name:'Refresh dependencies',exact:true}).click();
+    await wrongAuth.getByText('Compatibility: incompatible',{exact:true}).waitFor();
+    await page.evaluate(()=>window.fixtureDependencyMissing=true);
+    await deps.getByRole('button',{name:'Refresh dependencies',exact:true}).click();
+    await deps.getByText(/Dependency registry is not deployed/).waitFor();
+    assert.equal(await deps.getByRole('article').count(),0);
+    await page.evaluate(()=>window.fixtureDependencyMissing=false);
+    await deps.getByRole('button',{name:'Refresh dependencies',exact:true}).click();
+    await primary.getByText('Compatibility: inactive',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_dependency_change').length),depWriteStart+5);
+    await fits('A3A dependencies 320');
+    console.log('PASS A3A real runtime: declaration validation and revisioned edits, editor lock, compatibility and impact, deprecation, missing evidence and recovery');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
