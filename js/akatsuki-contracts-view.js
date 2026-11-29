@@ -97,6 +97,48 @@
     if (action==='review') return !row.reviewed_at && !row.reviewed_sha256;
     return action==='publish'&&!!row.reviewed_at&&/^[0-9a-f]{64}$/.test(row.reviewed_sha256||'');
   }
+  const requestUuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const scopeLabel=/^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$/;
+  const requestTarget=row=>row.contract_key+'@'+row.version;
+  function requestChange(editor) {
+    const action=editor?.action,id=editor?.id;
+    if(!['submit','review','approve','reject'].includes(action)||typeof id!=='string'||!requestUuid.test(id))
+      throw new Error('Invalid request action. Refresh requests.');
+    const note=String(action==='submit'?editor.purpose??'':editor.note??'').trim();
+    if(!note||[...note].length>1000)throw new Error(action==='submit'?'Enter a purpose (1–1000 characters).':'Enter a review or decision note (1–1000 characters).');
+    if(action!=='submit'){
+      const expected=action==='review'?0:1;
+      if(editor.revision!==expected)throw new Error('Invalid saved request revision. Refresh requests.');
+      return {action,request_id:id,expected_revision:expected,payload:{note}};
+    }
+    const app=editor.app,service=editor.service,target=String(editor.target??'').split('@');
+    if(typeof app!=='string'||typeof service!=='string'||!versionKey.test(app)||!versionKey.test(service)||
+      target.length!==2||!versionKey.test(target[0])||!versionNumber.test(target[1]))
+      throw new Error('Choose a registered application, service and exact published contract version.');
+    const scopes=String(editor.scopes??'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(scopes.length<1||scopes.length>16||scopes.some(s=>s.length>100||!scopeLabel.test(s)))
+      throw new Error('Enter 1–16 explicit resource.operation labels, one per line (no wildcards, max 100 characters each).');
+    if(new Set(scopes).size!==scopes.length)throw new Error('Remove duplicate scope labels.');
+    return {action,request_id:id,expected_revision:null,payload:{app_key:app,service_key:service,
+      contract_key:target[0],version:target[1],requested_scopes:scopes,purpose:note}};
+  }
+  function requestFailure(error) {
+    const code=String(error?.code||'');
+    if(['PGRST202','PGRST204','PGRST205','42703','42883','42P01'].includes(code))
+      return {status:'unavailable',message:'Access request workflow is not deployed in this database yet. Other registry sections remain separate.'};
+    if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
+      return {status:'error',message:'Request access denied. Check your session and owned application/service/version.'};
+    if(code==='23505')return {status:'error',message:'This request ID or unresolved application/version request already exists. Refresh requests; no record was replaced.'};
+    if(code==='40001')return {status:'error',message:'The saved request changed. Cancel and refresh requests before retrying.'};
+    if(code==='55000')return {status:'error',message:'Request transition rejected. Check the saved review and published, non-retired target. A deprecated target can still be rejected.'};
+    if(code==='22023'||code==='22P02')return {status:'error',message:'Request metadata rejected. Check the selected version, scope labels and note.'};
+    if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete request or version directory unavailable (250-record limit).'};
+    if(code==='AK_SCOPE')return {status:'error',message:'Request results could not be verified for this account.'};
+    return {status:'error',message:'Request action was not confirmed. Refresh requests to reconcile the saved state before retrying.'};
+  }
+  const allowedRequestAction=(action,row)=>!!row&&(
+    (action==='review'&&row.status==='requested'&&row.revision===0)||
+    (['approve','reject'].includes(action)&&row.status==='reviewed'&&row.revision===1));
   function adapter(factory) {
     if (typeof factory !== 'function') throw new Error('Registry factory required');
     return {
@@ -121,6 +163,30 @@
             ? 'Registered '+key+' as proposed metadata. No service access was granted.'
             : 'Key '+key+' is already registered. The existing entry was not changed.'};
         } catch (error) { return registrationFailure(error); }
+      },
+      async requests(client,owner) {
+        if(!client||!owner)return {...requestFailure({code:'28000'}),requests:[]};
+        try{return {status:'ready',requests:await factory(client,{owner}).listRequests()};}
+        catch(error){return {...requestFailure(error),requests:[]};}
+      },
+      async requestVersions(client,service,owner) {
+        if(!client||!owner||!service)return {...requestFailure({code:'28000'}),versions:[]};
+        try {
+          const rows=await factory(client,{owner}).listContracts(service);
+          return {status:'ready',versions:rows.filter(row=>row.lifecycle==='published'&&versionKey.test(row.contract_key)&&versionNumber.test(row.version))};
+        }catch(error){return {...requestFailure(error),versions:[]};}
+      },
+      async changeRequest(client,change,owner) {
+        if(!client||!owner)return requestFailure({code:'28000'});
+        try {
+          const data=await factory(client,{owner}).changeRequest(change);
+          const status={submit:'requested',review:'reviewed',approve:'approved',reject:'rejected'}[change.action];
+          const revision=change.action==='submit'?0:change.expected_revision+1;
+          if(!data||data.request_id!==change.request_id||data.action!==change.action||data.status!==status||data.revision!==revision)
+            return requestFailure(null);
+          const messages={submit:'Access request submitted as registry metadata.',review:'Owner review recorded.',approve:'Registry approval recorded. No service access was granted.',reject:'Registry rejection recorded. Service permissions were not changed.'};
+          return {status:'ready',message:messages[change.action]};
+        }catch(error){return requestFailure(error);}
       },
       async managedContracts(client,serviceKey,owner) {
         if(!client||!owner||!serviceKey)return {status:'error',message:'Choose a registered service while signed in.',contracts:[]};
@@ -147,7 +213,7 @@
       }
     };
   }
-  const tabs = Object.freeze(['apps','services','library','manage']);
+  const tabs = Object.freeze(['apps','services','library','manage','requests']);
   const find = (rows,query,fields) => {
     const term = String(query || '').trim().toLocaleLowerCase();
     return rows.filter(row => !term || fields.some(key => String(row[key] ?? '').toLocaleLowerCase().includes(term)));
@@ -178,7 +244,14 @@
         specificationLabel:spec.length>64000?spec.slice(0,64000)+'\n… Preview truncated at 64,000 characters.':spec};
     });
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure };
+  function requestRows(rows,query) {
+    return find(rows,query,['app_key','service_key','contract_key','version','status','purpose']).map(row=>({...row,
+      scopesLabel:row.requested_scopes.join(' · '),requestedLabel:time(row.requested_at),reviewedLabel:time(row.reviewed_at),decidedLabel:time(row.decided_at),
+      reviewLabel:row.review_note||'Not recorded',decisionLabel:row.decision_note||'Not recorded',
+      reviewerLabel:row.reviewed_by?'Registry owner':'Not recorded',deciderLabel:row.decided_by?'Registry owner':'Not recorded'
+    }));
+  }
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();
