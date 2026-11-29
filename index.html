@@ -689,6 +689,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsLibraryTab }}" onClick="{{ showContractLibrary }}" disabled="{{ registryEditorLocked }}">Contract library</button>
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsManageTab }}" onClick="{{ showContractManage }}" disabled="{{ registryEditorLocked }}">Manage versions</button>
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}" disabled="{{ registryEditorLocked }}">Access requests</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsDependenciesTab }}" onClick="{{ showContractDependencies }}" disabled="{{ registryEditorLocked }}">Dependencies</button>
         </nav>
         <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
         <sc-if value="{{ registryActionHasNotice }}">
@@ -861,6 +862,72 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
               </sc-if>
             </section>
           </sc-if>
+          <sc-if value="{{ contractsDependenciesTab }}">
+            <section aria-label="Dependency workspace" style="display:flex;flex-direction:column;gap:12px">
+              <h2 style="margin:0;font-size:1.05rem">Dependencies and compatibility</h2>
+              <p class="aka-contract-note" style="margin:0">Declared compatibility is not verified service access or integration health. Choose a service to see dependent apps, version matches and change impact. Only currently published versions are recommended; deprecated versions are shown for impact, not recommended for new use.</p>
+              <label><span class="aka-contract-note">Dependency service</span>
+                <select class="aka-contract-field" value="{{ depService }}" onChange="{{ changeDependencyService }}" disabled="{{ registryEditorLocked }}">
+                  <option value="">Choose a registered service</option>
+                  <sc-for list="{{ contractServiceOptions }}" as="service"><option value="{{ service.service_key }}">{{ service.name }} · {{ service.service_key }}</option></sc-for>
+                </select>
+              </label>
+              <button type="button" class="aka-action" onClick="{{ refreshDependencies }}" disabled="{{ depRefreshDisabled }}">Refresh dependencies</button>
+              <div role="status" aria-live="polite" class="aka-contract-note">{{ depStatusText }}</div>
+              <sc-if value="{{ depHasMessage }}"><p role="status" class="aka-contract-note" style="margin:0;color:{{ depMessageColor }}">{{ depMessage }}</p></sc-if>
+              <sc-if value="{{ depReady }}">
+                <button type="button" class="aka-action primary" onClick="{{ createDependency }}" disabled="{{ depCreateDisabled }}">New dependency</button>
+                <sc-if value="{{ depEditorOpen }}">
+                  <section aria-label="Dependency editor" class="aka-contract-card" style="display:flex;flex-direction:column;gap:12px">
+                    <h3>{{ depEditorTitle }}</h3>
+                    <label><span class="aka-contract-note">Dependent application</span>
+                      <select class="aka-contract-field" value="{{ depEditor.app_key }}" onChange="{{ editDepApp }}" disabled="{{ depIdentityLocked }}">
+                        <option value="">Choose an application</option>
+                        <sc-for list="{{ depAppOptions }}" as="app"><option value="{{ app.app_key }}">{{ app.name }} · {{ app.app_key }}</option></sc-for>
+                      </select>
+                    </label>
+                    <label><span class="aka-contract-note">Contract key</span><input class="aka-contract-field" value="{{ depEditor.contract_key }}" onChange="{{ editDepContract }}" disabled="{{ depIdentityLocked }}" maxlength="64" placeholder="lex-v1"></label>
+                    <div class="aka-contract-grid">
+                      <label><span class="aka-contract-note">Minimum version (inclusive)</span><input class="aka-contract-field" value="{{ depEditor.min_version }}" onChange="{{ editDepMin }}" disabled="{{ depBusy }}" maxlength="29"></label>
+                      <label><span class="aka-contract-note">Maximum version (exclusive)</span><input class="aka-contract-field" value="{{ depEditor.max_version }}" onChange="{{ editDepMax }}" disabled="{{ depBusy }}" maxlength="29"></label>
+                    </div>
+                    <label><span class="aka-contract-note">Authentication mode (declared label)</span><input class="aka-contract-field" value="{{ depEditor.auth_mode }}" onChange="{{ editDepAuth }}" disabled="{{ depBusy }}" maxlength="64" placeholder="user-jwt"></label>
+                    <label><span class="aka-contract-note">Required operations (one per line)</span><textarea class="aka-contract-field" rows="4" value="{{ depEditor.required_operations }}" onChange="{{ editDepRequired }}" disabled="{{ depBusy }}" placeholder="content.read"></textarea></label>
+                    <label><span class="aka-contract-note">Optional operations (one per line)</span><textarea class="aka-contract-field" rows="3" value="{{ depEditor.optional_operations }}" onChange="{{ editDepOptional }}" disabled="{{ depBusy }}"></textarea></label>
+                    <label><span class="aka-contract-note">Dependency importance</span><select class="aka-contract-field" value="{{ depEditor.importance }}" onChange="{{ editDepImportance }}" disabled="{{ depBusy }}"><option value="required">Required</option><option value="optional">Optional</option></select></label>
+                    <label><span class="aka-contract-note">Offline fallback</span><select class="aka-contract-field" value="{{ depOfflineValue }}" onChange="{{ editDepOffline }}" disabled="{{ depBusy }}"><option value="no">Not declared</option><option value="yes">Declared (not verified)</option></select></label>
+                    <sc-if value="{{ depEditingExisting }}"><label><span class="aka-contract-note">Dependency state</span><select class="aka-contract-field" value="{{ depActiveValue }}" onChange="{{ editDepActive }}" disabled="{{ depBusy }}"><option value="yes">Active</option><option value="no">Inactive (preserve history)</option></select></label></sc-if>
+                    <p class="aka-contract-note" style="margin:0">Use numeric versions and resource.operation labels. For comparison, published JSON must explicitly declare operations and auth_modes as string arrays. Missing or invalid declarations yield Unknown. Never enter credentials.</p>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px">
+                      <button type="button" class="aka-action primary" onClick="{{ submitDependency }}" disabled="{{ registrySubmitBlocked }}">Save dependency</button>
+                      <button type="button" class="aka-action" onClick="{{ cancelDependency }}" disabled="{{ depBusy }}">Cancel dependency editor</button>
+                    </div>
+                  </section>
+                </sc-if>
+                <section aria-label="Version impact" class="aka-contract-card" style="display:flex;flex-direction:column;gap:8px">
+                  <h3>Version impact — affected applications</h3>
+                  <label><span class="aka-contract-note">Compare published or deprecated version</span><select class="aka-contract-field" value="{{ depImpactTarget }}" onChange="{{ changeDependencyImpact }}" disabled="{{ registryEditorLocked }}"><option value="">Choose a version</option><sc-for list="{{ depImpactOptions }}" as="v"><option value="{{ v.target }}">{{ v.contract_key }} · v{{ v.version }} · {{ v.lifecycle }}</option></sc-for></select></label>
+                  <p>{{ depImpactStatus }}</p>
+                  <sc-for list="{{ depImpactRows }}" as="impact"><p>{{ impact.label }}</p></sc-for>
+                </section>
+                <sc-for list="{{ depRows }}" as="dep">
+                  <article class="aka-contract-card">
+                    <h3>{{ dep.appLabel }} → {{ dep.contract_key }}</h3>
+                    <p>{{ dep.app_key }} · {{ dep.importance }} dependency · Revision {{ dep.revision }}</p>
+                    <p style="font-weight:600">Compatibility: {{ dep.status }}</p>
+                    <p>{{ dep.reason }}</p>
+                    <p>Suggested version: {{ dep.candidateLabel }}</p>
+                    <p>Version range: {{ dep.rangeLabel }}</p>
+                    <details><summary>Declared requirements and version checks</summary>
+                      <p>Authentication mode: {{ dep.auth_mode }}</p><p>Required: {{ dep.requiredLabel }}</p><p>Optional: {{ dep.optionalLabel }}</p><p>Offline fallback: {{ dep.fallbackLabel }}</p>
+                      <sc-for list="{{ dep.checks }}" as="check"><p>{{ check.label }}</p></sc-for>
+                    </details>
+                    <button type="button" class="aka-action" onClick="{{ dep.edit }}" disabled="{{ registryEditorLocked }}">Edit dependency</button>
+                  </article>
+                </sc-for>
+              </sc-if>
+            </section>
+          </sc-if>
           <sc-if value="{{ contractsManageTab }}">
             <section aria-label="Contract version management" style="display:flex;flex-direction:column;gap:12px">
               <h2 style="margin:0;font-size:1.05rem">Manage contract versions</h2>
@@ -955,11 +1022,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <h2 style="font-size:1rem;margin:0">Planned functionality</h2>
           <p class="aka-contract-note" style="margin:0">Not implemented yet. No actions or status counts are shown for these features.</p>
           <div class="aka-contract-grid">
-            <article class="aka-contract-card"><h3>Dependencies</h3><p>A3A · Compatibility and impact</p></article>
             <article class="aka-contract-card"><h3>Integration health</h3><p>A3B · Reported status and freshness</p></article>
             <article class="aka-contract-card"><h3>Activity history</h3><p>A3C · Registry activity and changes</p></article>
           </div>
-          <p class="aka-contract-note">Registration, contract lifecycle and access request decisions are separate from these planned features.</p>
+          <p class="aka-contract-note">Registration, contract lifecycle, access requests and dependency declarations are separate from these planned features.</p>
         </section>
       </section>
     </sc-if>
@@ -1509,7 +1575,7 @@ class Component extends DCLogic {
     const next={view,compose:false};
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
     if(this.state.view==='contracts' && view!=='contracts') {
-      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess();
+      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
       this.resetRegistryCoordination();
       Object.assign(next,this.emptyContracts('idle'));
     }
@@ -1524,6 +1590,8 @@ class Component extends DCLogic {
   _contractsStopped = false;
   _registryDeferredRefresh = false;
   _registryReconcile = null;
+  _dependencyEpoch = 0;
+  _dependencyPending = null;
   _accessEpoch = 0;
   _accessTargetRead = 0;
   _accessPending = null;
@@ -1533,12 +1601,13 @@ class Component extends DCLogic {
   _registrationEpoch = 0;
   _registrationPending = null;
   registryPending() {
-    return !!(this._registrationPending||this._managePending||this._accessPending);
+    return !!(this._registrationPending||this._managePending||this._accessPending||this._dependencyPending);
   }
   registryEditor() {
     if(this.state.registrationDraft)return 'registration';
     if(this.state.managedEditor)return 'version';
     if(this.state.accessEditor)return 'request';
+    if(this.state.dependencyEditor)return 'dependency';
     return null;
   }
   registryMayNavigate() {
@@ -1568,6 +1637,7 @@ class Component extends DCLogic {
     if(kind==='registration')this.cancelRegistration(ticket,this._registrationEpoch);
     if(kind==='version')this.cancelVersion(ticket,this._manageEpoch);
     if(kind==='request')this.cancelAccess(ticket,this._accessEpoch);
+    if(kind==='dependency')this.cancelDependency(ticket,this._dependencyEpoch);
   }
   registryWriteFailed(kind,result) {
     if(result.reconcile===true){
@@ -1603,15 +1673,20 @@ class Component extends DCLogic {
   invalidateAccess() {
     ++this._accessEpoch; ++this._accessTargetRead; this._accessPending=null;
   }
+  emptyDependencies() {
+    return {dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,
+      dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:''};
+  }
+  invalidateDependencies() {++this._dependencyEpoch;this._dependencyPending=null;}
   emptyContracts(status='idle') {
-    return {...this.emptyManagement(),...this.emptyAccess(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
+    return {...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
       contractServiceKey:'',contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',
       contractsTab:'apps',contractsSearch:'',registrationDraft:null,registrationKind:null,registrationBusy:false,registrationMessage:'',registrationError:false};
   }
   resetContracts(session) {
     const owner=session?.user?.id||null;
     if(owner===this._contractsOwner) return;
-    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess();
+    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
     clearTimeout(this._contractsQueued); this.resetRegistryCoordination();
     this.setState(this.emptyContracts(owner?'idle':'signed-out'));
     if(owner && this.state.view==='contracts') this._contractsQueued=setTimeout(()=>this.loadContracts(),0);
@@ -1627,14 +1702,15 @@ class Component extends DCLogic {
     const owner=this.state.session?.user?.id||null;
     const priorService=this.state.contractsDataOwner===owner?this.state.contractServiceKey:(this.state.contractsStatus==='unavailable'?this.state.contractServiceKey:'');
     const priorManaged=this.state.contractsDataOwner===owner?this.state.managedService:(this.state.contractsStatus==='unavailable'?this.state.managedService:'');
-    this.invalidateManagement(); this.invalidateAccess();
-    const blank={...this.emptyManagement(),...this.emptyAccess(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
+    const priorDependency=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.dependencyService:'';
+    this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
+    const blank={...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
       contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',contractsMessage:''};
     if(!owner || !this.sb || owner!==this._contractsOwner) {
       this.setState({...blank,contractsStatus:'signed-out'}); return;
     }
     if(navigator.onLine===false || !window.AkatsukiContractRegistry || !window.AkatsukiContractsView) {
-      this.setState({...blank,managedService:priorManaged,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
+      this.setState({...blank,managedService:priorManaged,dependencyService:priorDependency,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
     }
     this.setState({...blank,contractsStatus:'loading'});
     let result;
@@ -1649,6 +1725,7 @@ class Component extends DCLogic {
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorManaged &&
         this.state.contractsTab==='manage' && result.services.some(s=>s.service_key===priorManaged))this.selectManagedService(priorManaged,this.accountTicket(),this._manageEpoch);
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && this.state.contractsTab==='requests')this.loadAccess(this.accountTicket(),this._accessEpoch);
+      if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorDependency && this.state.contractsTab==='dependencies' && result.services.some(s=>s.service_key===priorDependency))this.selectDependencyService(priorDependency,this.accountTicket(),this._dependencyEpoch);
     });
   }
   registrationCurrent(ticket,epoch) {
@@ -1726,18 +1803,107 @@ class Component extends DCLogic {
     });
   }
   setContractTab(tab) {
-    if(!['apps','services','library','manage','requests'].includes(tab) || !this.registryMayNavigate()) return;
+    if(!['apps','services','library','manage','requests','dependencies'].includes(tab) || !this.registryMayNavigate()) return;
     if(this.state.contractsTab!==tab) {
-      this.invalidateManagement(); this.invalidateAccess();
+      this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
       const service=this.state.contractServiceKey;
       const refreshLibrary=tab==='library'&&!!service;
       if(refreshLibrary)++this._versionsRequest;
-      this.setState({...this.emptyManagement(),...this.emptyAccess(),contractsTab:tab,contractsSearch:'',
+      this.setState({...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),contractsTab:tab,contractsSearch:'',
         ...(refreshLibrary?{contractVersions:[],contractVersionsStatus:'loading',contractVersionsMessage:''}:{})},()=>{
         if(refreshLibrary&&this.state.contractsTab==='library')this.selectContractService(service);
         if(tab==='requests'&&this.state.contractsTab==='requests')this.loadAccess(this.accountTicket(),this._accessEpoch);
       });
     }
+  }
+  dependencyCurrent(ticket,epoch) {
+    return this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner)&&this.state.contractsTab==='dependencies'&&epoch===this._dependencyEpoch;
+  }
+  dependencyReady(ticket) {
+    return this.registrationReady(ticket)&&this.state.dependencyStatus==='ready'&&
+      this.state.contractServices.some(s=>s.service_key===this.state.dependencyService);
+  }
+  async selectDependencyService(service,ticket,epoch,message='') {
+    if(!this.dependencyCurrent(ticket,epoch)||!this.registrationReady(ticket)||!this.registryMayNavigate())return;
+    const selected=this.state.contractServices.some(s=>s.service_key===service)?service:'';
+    this.invalidateDependencies();const current=this._dependencyEpoch;
+    this.setState({...this.emptyDependencies(),dependencyService:selected,dependencyStatus:selected?'loading':'idle',dependencyMessage:message});
+    if(!selected)return;
+    const view=window.AkatsukiContractsView;
+    let result;
+    try{
+      const client=this.registrationClient(this.state.session?.access_token);
+      result=await view.adapter(window.AkatsukiContractRegistry).dependencies(client,selected,ticket.owner);
+    }catch(e){result={...view.dependencyFailure(e),dependencies:[],versions:[],complete:false};}
+    if(!this.dependencyCurrent(ticket,current)||this.state.dependencyService!==selected||this.state.contractsDataOwner!==ticket.owner)return;
+    this.setState({dependencyStatus:result.status,dependencyStatusMessage:result.message||'',
+      dependencyRows:result.status==='ready'?result.dependencies:[],dependencyVersions:result.status==='ready'?result.versions:[],
+      dependencyComplete:result.status==='ready'&&result.complete===true});
+  }
+  openDependency(row,ticket,epoch) {
+    if(!this.dependencyCurrent(ticket,epoch)||!this.dependencyReady(ticket)||!this.registryMayNavigate())return;
+    const view=window.AkatsukiContractsView,service=this.state.dependencyService;
+    let saved=null;
+    if(row){
+      saved=this.state.dependencyRows.find(d=>d.app_key===row.app_key&&d.service_key===service&&d.contract_key===row.contract_key&&d.revision===row.revision);
+      if(!saved)return;
+    }else if(this.state.dependencyRows.length>=250||!this.state.contractApps.some(a=>a.lifecycle!=='retired')||
+      this.state.contractServices.find(s=>s.service_key===service)?.lifecycle==='retired')return;
+    ++this._dependencyEpoch;
+    this.setState({dependencyEditor:view.dependencyEditor(saved,service),dependencyMessage:'',dependencyError:false,registryActionNotice:''});
+  }
+  editDependency(field,value,ticket,epoch) {
+    if(!this.dependencyCurrent(ticket,epoch)||this.registryPending()||!this.state.dependencyEditor)return;
+    const e=this.state.dependencyEditor;
+    if(!['min_version','max_version','auth_mode','importance','required_operations','optional_operations','offline_fallback','active'].includes(field)&&
+      !(e.action==='create'&&['app_key','contract_key'].includes(field)))return;
+    if(field==='active'&&e.action==='create')return;
+    if(field==='app_key'&&!this.state.contractApps.some(a=>a.app_key===value&&a.lifecycle!=='retired')&&value!=='')return;
+    this.setState(s=>({dependencyEditor:{...s.dependencyEditor,[field]:value},dependencyMessage:'',dependencyError:false}));
+  }
+  cancelDependency(ticket,epoch) {
+    if(!this.dependencyCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='dependency')return;
+    ++this._dependencyEpoch;
+    this.setState({dependencyEditor:null,dependencyMessage:'',dependencyError:false},()=>this.registryAfterCancel(ticket));
+  }
+  changeDependencyImpact(value,ticket,epoch) {
+    if(!this.dependencyCurrent(ticket,epoch)||!this.dependencyReady(ticket)||!this.registryMayNavigate())return;
+    this.setState({dependencyImpact:this.state.dependencyVersions.some(v=>window.AkatsukiContractsView.requestTarget(v)===value)?value:''});
+  }
+  async submitDependency(ticket,epoch) {
+    if(!this.dependencyCurrent(ticket,epoch)||!this.dependencyReady(ticket)||!this.registryMaySubmit('dependency'))return;
+    const view=window.AkatsukiContractsView,editor=this.state.dependencyEditor,service=this.state.dependencyService;
+    let change;
+    try{change=view.dependencyChange(editor);}catch(e){this.setState({dependencyMessage:e.message,dependencyError:true});return;}
+    const m=change.metadata,app=this.state.contractApps.find(a=>a.app_key===m.app_key),target=this.state.contractServices.find(s=>s.service_key===service);
+    if(!app||!target||m.service_key!==service||(m.active&&(app.lifecycle==='retired'||target.lifecycle==='retired'))){
+      this.setState({dependencyMessage:'Choose an eligible application and service. Retired entries can only retain an inactive declaration.',dependencyError:true});return;
+    }
+    const existing=this.state.dependencyRows.find(d=>d.app_key===m.app_key&&d.contract_key===m.contract_key&&d.service_key===service);
+    if((change.action==='create'&&existing)||(change.action==='save'&&existing?.revision!==change.expected_revision)){
+      this.setState({dependencyMessage:'Dependency already exists or changed. Cancel and refresh.',dependencyError:true});return;
+    }
+    const pending={};this._dependencyPending=pending;
+    this.setState({dependencyBusy:true,dependencyMessage:'Saving dependency declaration…',dependencyError:false});
+    let result;
+    try {
+      const client=this.registrationClient(this.state.session?.access_token);
+      if(!this.dependencyCurrent(ticket,epoch))return;
+      result=await view.adapter(window.AkatsukiContractRegistry).changeDependency(client,change,ticket.owner);
+    }catch(e){result=view.dependencyFailure(e);}
+    if(this._dependencyPending!==pending||!this.dependencyCurrent(ticket,epoch)||this.state.dependencyService!==service)return;
+    this._dependencyPending=null;
+    if(result.status!=='ready'){
+      this.registryWriteFailed('dependency',result);
+      this.setState({dependencyBusy:false,dependencyMessage:result.message,dependencyError:true});return;
+    }
+    const completed=++this._dependencyEpoch;
+    await new Promise(resolve=>this.setState({dependencyEditor:null,dependencyBusy:false,dependencyMessage:result.message,dependencyError:false,
+      registryActionNotice:(this._registryDeferredRefresh||navigator.onLine===false)?result.message:'',
+      dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencyStatus:'loading'},resolve));
+    if(!this.dependencyCurrent(ticket,completed))return;
+    if(this._registryDeferredRefresh||navigator.onLine===false)await this.loadContracts();
+    else await this.selectDependencyService(service,ticket,completed,result.message);
   }
   accessCurrent(ticket,epoch) {
     return this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner)&&
@@ -1943,8 +2109,8 @@ class Component extends DCLogic {
     const registered=this.state.contractServices.some(s=>s.service_key===serviceKey);
     const next={contractServiceKey:registered?serviceKey:'',contractVersions:[],contractVersionsStatus:registered?'loading':'idle',contractVersionsMessage:''};
     if(this.state.contractsTab!=='library') {
-      this.invalidateManagement();this.invalidateAccess();
-      Object.assign(next,this.emptyManagement(),this.emptyAccess(),{contractsTab:'library',contractsSearch:''});
+      this.invalidateManagement();this.invalidateAccess();this.invalidateDependencies();
+      Object.assign(next,this.emptyManagement(),this.emptyAccess(),this.emptyDependencies(),{contractsTab:'library',contractsSearch:''});
     }
     this.setState(next);
     if(!registered) return;
@@ -2058,6 +2224,7 @@ class Component extends DCLogic {
     registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false,registryActionNotice:'',
     managedService:'',managedRows:[],managedStatus:'idle',managedStatusMessage:'',managedEditor:null,managedBusy:false,managedMessage:'',managedError:false,
     accessRows:[],accessStatus:'idle',accessStatusMessage:'',accessEditor:null,accessBusy:false,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',
+    dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -2109,7 +2276,7 @@ class Component extends DCLogic {
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
-    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
+    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
@@ -2382,6 +2549,14 @@ class Component extends DCLogic {
       approve:()=>this.openAccess('approve',row,accessTicket,accessEpoch),
       reject:()=>this.openAccess('reject',row,accessTicket,accessEpoch)
     })):[];
+    const depTicket=this.accountTicket(),depEpoch=this._dependencyEpoch;
+    const depService=registryReady?S.contractServices.find(s=>s.service_key===S.dependencyService):null;
+    const depReady=registryReady&&S.contractsTab==='dependencies'&&S.dependencyStatus==='ready'&&!!depService;
+    const depEdit=S.dependencyEditor||{};
+    const depRows=depReady?registryView.dependencyRows(S.dependencyRows,S.dependencyVersions,S.dependencyComplete,S.contractApps,depService,registryQuery).map(d=>({...d,edit:()=>this.openDependency(d,depTicket,depEpoch)})):[];
+    const depImpactRows=depReady?registryView.dependencyImpact(S.dependencyRows,S.dependencyVersions,S.dependencyImpact,S.dependencyComplete,S.contractApps,depService):[];
+    const depApps=registryReady?S.contractApps.filter(a=>a.lifecycle!=='retired'||a.app_key===depEdit.app_key):[];
+    const editDep=field=>e=>this.editDependency(field,e.target.value,depTicket,depEpoch);
     const account=this.accountTicket(), demo=!this.cfg();
     const liveData=account&&S.liveOwner===account.owner?S.live:null;
     const hubReady=demo||!!liveData;
@@ -2600,6 +2775,29 @@ class Component extends DCLogic {
       editAccessPurpose:e=>this.editAccess('purpose',e.target.value,accessTicket,accessEpoch),
       editAccessNote:e=>this.editAccess('note',e.target.value,accessTicket,accessEpoch),
       cancelAccess:()=>this.cancelAccess(accessTicket,accessEpoch),submitAccess:()=>this.submitAccess(accessTicket,accessEpoch),
+      contractsDependenciesTab:S.contractsTab==='dependencies',showContractDependencies:()=>this.setContractTab('dependencies'),
+      depReady,depRows,depService:registryReady?S.dependencyService:'',depEditor:depEdit,depEditorOpen:!!S.dependencyEditor,
+      depEditorTitle:depEdit.action==='create'?'New dependency declaration':'Edit dependency declaration',
+      depBusy:S.dependencyBusy,depIdentityLocked:S.dependencyBusy||depEdit.action!=='create',depEditingExisting:depEdit.action==='save',
+      depAppOptions:depApps,depOfflineValue:depEdit.offline_fallback?'yes':'no',depActiveValue:depEdit.active?'yes':'no',
+      depHasMessage:!!S.dependencyMessage,depMessage:S.dependencyMessage,depMessageColor:S.dependencyError?'#fca5a5':'var(--text-secondary)',
+      depStatusText:!S.dependencyService?'Choose a registered service.':S.dependencyStatus==='loading'?'Loading dependency declarations and published evidence…':
+        depReady?(S.dependencyRows.length?depRows.length+' matching dependency declaration(s).':'No dependencies declared.')+
+        (S.dependencyStatusMessage?' '+S.dependencyStatusMessage:''):(S.dependencyStatusMessage||'Dependency evidence unavailable. Refresh dependencies.'),
+      depRefreshDisabled:!S.dependencyService||registryEditorLocked||S.dependencyStatus==='loading',
+      depCreateDisabled:!depReady||registryEditorLocked||S.dependencyRows.length>=250||!depApps.length||depService?.lifecycle==='retired',
+      changeDependencyService:e=>this.selectDependencyService(e.target.value,depTicket,depEpoch),
+      refreshDependencies:()=>this.selectDependencyService(S.dependencyService,depTicket,depEpoch),
+      createDependency:()=>this.openDependency(null,depTicket,depEpoch),
+      editDepApp:editDep('app_key'),editDepContract:editDep('contract_key'),editDepMin:editDep('min_version'),editDepMax:editDep('max_version'),editDepAuth:editDep('auth_mode'),
+      editDepRequired:editDep('required_operations'),editDepOptional:editDep('optional_operations'),editDepImportance:editDep('importance'),
+      editDepOffline:e=>this.editDependency('offline_fallback',e.target.value==='yes',depTicket,depEpoch),
+      editDepActive:e=>this.editDependency('active',e.target.value==='yes',depTicket,depEpoch),
+      cancelDependency:()=>this.cancelDependency(depTicket,depEpoch),submitDependency:()=>this.submitDependency(depTicket,depEpoch),
+      depImpactTarget:S.dependencyImpact,depImpactRows,depImpactOptions:depReady&&S.dependencyComplete?S.dependencyVersions.map(v=>({...v,target:registryView.requestTarget(v)})):[],
+      depImpactStatus:!S.dependencyComplete?'Unknown — exact version evidence unavailable.':!S.dependencyImpact?'Choose a version to compare all active dependent applications (independent of search).':
+        depImpactRows.length+' declared active dependent application(s); '+depImpactRows.filter(d=>d.status!=='compatible').length+' need attention (degraded, incompatible or unknown).',
+      changeDependencyImpact:e=>this.changeDependencyImpact(e.target.value,depTicket,depEpoch),
       contractsManageTab:S.contractsTab==='manage',showContractManage:()=>this.setContractTab('manage'),
       managedReady:manageReady,managedRows:manageRows,managedService:registryReady?S.managedService:'',
       changeManagedService:e=>this.selectManagedService(e.target.value,manageTicket,manageEpoch),
@@ -2626,7 +2824,7 @@ class Component extends DCLogic {
       editVersionSpec:e=>this.editVersion('spec',e.target.value,manageTicket,manageEpoch),
       cancelVersion:()=>this.cancelVersion(manageTicket,manageEpoch),submitVersion:()=>this.submitVersion(manageTicket,manageEpoch),
       contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value}),clearContractsSearch:()=>this.setState({contractsSearch:''}),
-      contractsSearchLabel:S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
+      contractsSearchLabel:S.contractsTab==='dependencies'?'Search application, contract or authentication mode':S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
       contractsStatusText:registryReady?'Registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
         !S.session?'Sign in to read your registry. No example records are substituted.':
         navigator.onLine===false?'Registry unavailable while offline. Connect and refresh.':
