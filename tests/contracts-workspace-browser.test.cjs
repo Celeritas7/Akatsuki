@@ -12,8 +12,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       if(window.__fixtureSupabaseInstalled) return;
       window.__fixtureSupabaseInstalled=true;
       const owner='fixture-owner';
-      window.fixtureMode='ready';window.fixtureReads=[];window.fixtureWrites=[];
+      window.fixtureMode='ready';window.fixtureReminderMode='ready';window.fixtureReads=[];window.fixtureWrites=[];
       const data={
+        akatsuki_task_status:[
+          {id:'arrival',user_id:owner,display_title:'Fixture arrival',source_app:'akatsuki',status:'waiting_for_arrival',next_show_at:'2020-01-01T10:00:00Z'},
+          {id:'condition',user_id:owner,display_title:'Fixture condition',source_app:'cost',status:'waiting_for_conditions',next_show_at:'2020-01-02T10:00:00Z'},
+          {id:'scheduled',user_id:owner,display_title:'Fixture scheduled',source_app:'chatak',status:'scheduled',next_show_at:'2090-01-01T10:00:00Z'},
+          {id:'snoozed',user_id:owner,display_title:'Fixture snoozed',source_app:'akatsuki',status:'snoozed',next_show_at:'2090-01-02T10:00:00Z'}
+        ],
         akatsuki_contract_apps:[{user_id:owner,app_key:'fixture-app',name:'Fixture App',lifecycle:'proposed',offline_capable:true}],
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification:{resources:['fixture-resource']},specification_sha256:'a'.repeat(64)}]
@@ -31,6 +37,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
             async maybeSingle(){const rows=(data[table]||[]).filter(r=>filters.every(f=>f(r)));return {data:rows[0]||null,error:null};},
             then(resolve,reject){
               fixtureReads.push(table);
+              if(table==='akatsuki_task_status'&&fixtureReminderMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               const rows=(data[table]||[]).filter(r=>filters.every(f=>f(r)));
               return Promise.resolve({data:rows,error:null,count:count?rows.length:null}).then(resolve,reject);
@@ -40,7 +47,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       };
       window.supabase={createClient:()=>client};
     })();`;
-    const root=process.cwd(),origin='http://akatsuki.test';
+    // The deployed app runs on HTTPS; the reminder editor requires a secure-context UUID.
+    const root=process.cwd(),origin='https://akatsuki.test';
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.hostname==='cdn.jsdelivr.net'&&url.pathname.includes('supabase-js'))return route.fulfill({contentType:'application/javascript',body:fake});
@@ -51,8 +59,66 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       return route.fulfill({path:file});
     });
     await page.goto(origin+'/');
+    assert.equal(await page.evaluate(()=>window.isSecureContext && typeof crypto.randomUUID==='function'),true,'fixture must provide secure-context UUIDs');
     await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
     const bottom=page.getByRole('navigation',{name:'Sections',exact:true});
+    const daily=page.getByRole('navigation',{name:'Daily sections',exact:true});
+    const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+    const heading=title=>page.getByRole('heading',{name:title,exact:true});
+    const choose=(label)=>bottom.getByRole('button',{name:label,exact:true}).click();
+    const fits=async label=>assert(await page.locator('body').evaluate(e=>e.scrollWidth<=window.innerWidth+2),label+' must fit the viewport');
+    await overview.getByText('akatsuki · On eligible arrival · No fixed time',{exact:true}).waitFor();
+    await overview.getByText('cost · Waiting for matching time or place',{exact:true}).waitFor();
+    await overview.getByText(/chatak · Scheduled for /).waitFor();
+    await overview.getByText(/akatsuki · Snoozed until /).waitFor();
+    assert(!((await overview.innerText()).includes('2020')));
+    for(const width of [320,390,820]){
+      await page.setViewportSize({width,height:844});
+      await bottom.waitFor();
+      await fits('Today '+width);
+      const sizes=await bottom.locator('button').evaluateAll(nodes=>nodes.map(n=>({width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height})));
+      assert.equal(sizes.length,5);assert(sizes.every(s=>s.width>=44&&s.height>=44));
+      await choose('Reminders');await heading('Reminders').waitFor();
+      await overview.getByText('Fixture arrival',{exact:true}).waitFor();
+      await fits('Reminders '+width);
+      await choose('Today');await heading('Today').waitFor();
+    }
+    await page.setViewportSize({width:390,height:844});
+    await overview.getByRole('button',{name:/New reminder/}).click();
+    await page.getByText('Folder · General',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Add task',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Close',exact:true}).click();
+    await overview.getByRole('button',{name:'Manage reminders',exact:true}).click();
+    await page.getByRole('button',{name:/Shopping/}).waitFor();
+    await page.getByRole('button',{name:'Close',exact:true}).click();
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('dialog',{name:'Settings'}).waitFor();
+    await page.getByRole('dialog',{name:'Settings'}).getByRole('button',{name:'Close',exact:true}).click();
+    await choose('Daily');await heading('Before the day locks').waitFor();
+    await daily.getByRole('button',{name:/Standing/}).click();await heading('Standing').waitFor();
+    await choose('Today');await choose('Daily');await heading('Standing').waitFor();
+    await daily.getByRole('button',{name:/Board/}).click();await heading('The board').waitFor();
+    await page.getByRole('button',{name:/Post a claim/}).click();
+    await page.getByPlaceholder('What is this for?').fill('UI-R1B synthetic claim');
+    await page.getByRole('button',{name:'Post to the channel',exact:true}).click();
+    await heading('Before the day locks').waitFor();
+    await page.getByText(/UI-R1B synthetic claim/).waitFor();
+    await choose('Today');await choose('Daily');await heading('Before the day locks').waitFor();
+    await choose('Today');
+    await page.evaluate(()=>window.fixtureReminderMode='missing');
+    await overview.getByRole('button',{name:'Refresh',exact:true}).click();
+    await overview.getByText(/Reminder data unavailable/).waitFor();
+    assert.equal(await overview.getByText('Fixture arrival',{exact:true}).count(),0);
+    await page.evaluate(()=>window.fixtureReminderMode='ready');
+    await overview.getByRole('button',{name:'Refresh',exact:true}).click();
+    await overview.getByText('Fixture arrival',{exact:true}).waitFor();
+    await page.setViewportSize({width:1200,height:850});
+    const rail=page.getByRole('navigation',{name:'Primary navigation',exact:true});
+    await rail.waitFor();await fits('Desktop Today');
+    await rail.getByRole('button',{name:/Reminders/}).click();await heading('Reminders').waitFor();
+    await rail.getByRole('button',{name:/Board/}).click();await heading('The board').waitFor();
+    await rail.getByRole('button',{name:/Today/}).click();await heading('Today').waitFor();
+    await page.setViewportSize({width:390,height:844});
     await bottom.getByRole('button',{name:'Contracts',exact:true}).click();
     await page.getByRole('heading',{name:'Contracts',exact:true}).waitFor();
     await page.getByRole('heading',{name:'Fixture App',exact:true}).waitFor();
@@ -84,5 +150,6 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
     assert.deepEqual(errors,[]);
     console.log('PASS UI-3 real runtime: mobile and desktop navigation, search, service versions, specification, missing-schema isolation, no registry writes');
+    console.log('PASS UI-R1B real runtime: 320/390/820/1200px Today and Reminders, reminder shortcuts, settings, Daily continuity after claim, unavailable and recovered summary');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
