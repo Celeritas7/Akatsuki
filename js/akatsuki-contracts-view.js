@@ -214,8 +214,15 @@
       },
       async contracts(client, serviceKey, owner) {
         if (!client || !serviceKey) return { status: 'ready', contracts: [] };
-        if(!owner)return {status:'signed-out',message:'Sign in to view exact contract specifications.',contracts:[]};
         try {
+          // Preserve the original A1C adapter contract for an authenticated
+          // client without an explicit owner option; RLS still governs reads.
+          // This legacy route may return JS-rounded JSON, so withhold the
+          // specification rather than display it as exact.
+          if(!owner){
+            const rows=await factory(client).listContracts(serviceKey);
+            return {status:'ready',contracts:rows.map(({specification,...row})=>({...row,specification_text:null}))};
+          }
           const registry=factory(client,{owner});
           try{return {status:'ready',contracts:await registry.listExactContracts(serviceKey)};}
           catch(error){
