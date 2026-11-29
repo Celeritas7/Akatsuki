@@ -38,3 +38,11 @@ test('RLS denial is visible, not treated as an empty registry', async () => {
   assert.equal(result.status, 'error');
   assert.match(result.message, /RLS/);
 });
+
+test('R2B preserves the legacy adapter while withholding inexact specification objects',async()=>{
+  const result=await view.adapter(()=>({listContracts:async()=>[{contract_key:'vocabulary',version:'1.0.0',specification:{n:9007199254740992}}]})).contracts({},'language');
+  assert.equal(result.status,'ready');
+  assert.equal(result.contracts[0].specification_text,null);
+  assert.equal(Object.hasOwn(result.contracts[0],'specification'),false);
+  assert.match(view.versionRows(result.contracts,'')[0].specificationLabel,/Exact specification text unavailable/);
+});
