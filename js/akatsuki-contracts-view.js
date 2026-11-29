@@ -1,4 +1,4 @@
-/* A1C: read-only presentation adapter. Never registers or deploys contracts. */
+/* A2A: registry presentation and proposed metadata registration; no deployment or service grants. */
 (function () {
   function classify(error) {
     const message = String(error && error.message || 'Unknown registry error');
@@ -11,6 +11,50 @@
     if (code === 'AK_SCOPE') return {status:'error',message:'Registry response could not be verified for this account and service.'};
     return { status: 'error', message: 'Registry could not be loaded. Check your connection and refresh.' };
   }
+  // Match A1A/A1B's registration contract. Build a strict allowlist rather than
+  // forwarding the form object, owner IDs, lifecycle or privilege fields.
+  function registrationMetadata(kind,draft) {
+    if (!['app','service'].includes(kind) || !draft || typeof draft!=='object') throw new Error('Choose an application or service.');
+    const field = key => String(draft[key] ?? '').trim();
+    const key=field('key'),name=field('name');
+    if (!/^[a-z0-9][a-z0-9_-]{1,63}$/.test(key)) throw new Error('Stable key must have 2–64 lowercase letters, digits, underscores or hyphens, starting with a letter or digit.');
+    if (!name || [...name].length>120) throw new Error('Enter a display name of 1–120 characters.');
+    const identity_realms=field('realms').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    if (identity_realms.length>16 || identity_realms.some(x=>[...x].length>100))
+      throw new Error('Use at most 16 identity realm labels, each at most 100 characters.');
+    const metadata={ [kind==='app'?'app_key':'service_key']:key,name,identity_realms };
+    for (const [fieldName,label] of (kind==='app'
+      ? [['repository_url','Repository URL'],['home_url','Home URL']]
+      : [['discovery_url','Discovery URL'],['endpoint_url','Endpoint URL']])) {
+      const value=field(fieldName);
+      if (!value) continue;
+      let url; try { url=new URL(value); } catch {}
+      if (!url || !value.startsWith('https://') || url.protocol!=='https:' || !url.hostname ||
+          url.username || url.password || [...value].length>500 || /[\s\\]/.test(value))
+        throw new Error(label+' must be an absolute HTTPS URL without credentials (up to 500 characters).');
+      metadata[fieldName]=value;
+    }
+    if (kind==='app') metadata.offline_capable=draft.offline_capable===true;
+    else if (field('maintainer')) {
+      const maintainer=field('maintainer');
+      if ([...maintainer].length>200) throw new Error('Maintainer must be at most 200 characters.');
+      metadata.maintainer=maintainer;
+    }
+    // Reserve room for PostgreSQL jsonb's extra serialization whitespace.
+    if (new TextEncoder().encode(JSON.stringify(metadata)).length>3900)
+      throw new Error('Registration metadata is too large. Shorten the declarations and URLs.');
+    return metadata;
+  }
+  function registrationFailure(error) {
+    const code=String(error?.code||'');
+    if (['PGRST202','PGRST205','42883','42P01'].includes(code))
+      return {status:'error',message:'Registration is unavailable: the registry registration RPC or schema is not deployed. No deployment is performed here.'};
+    if (['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
+      return {status:'error',message:'Registration access denied. Check your signed-in session and permissions.'};
+    if (['22023','23514','22001'].includes(code))
+      return {status:'error',message:'Registration metadata was rejected. Check the key, name, URLs and declared identity realms.'};
+    return {status:'error',message:'Registration was not confirmed. Refresh the directory before retrying; the same key cannot overwrite an existing entry.'};
+  }
   function adapter(factory) {
     if (typeof factory !== 'function') throw new Error('Registry factory required');
     return {
@@ -21,6 +65,20 @@
           const [apps, services] = await Promise.all([registry.listApps(), registry.listServices()]);
           return { status: 'ready', apps, services, contracts: [] };
         } catch (error) { return { ...classify(error), apps: [], services: [], contracts: [] }; }
+      },
+      async register(client, kind, metadata, owner) {
+        if (!client || !owner || !['app','service'].includes(kind))
+          return {status:'error',message:'Sign in before registering metadata.'};
+        try {
+          const registry=factory(client,{owner});
+          const key=metadata[kind==='app'?'app_key':'service_key'];
+          const result=await (kind==='app'?registry.registerApp(metadata):registry.registerService(metadata));
+          if (!result || result.kind!==kind || result.key!==key || !['created','already_registered'].includes(result.status))
+            return registrationFailure(null);
+          return {status:result.status,key,message:result.status==='created'
+            ? 'Registered '+key+' as proposed metadata. No service access was granted.'
+            : 'Key '+key+' is already registered. The existing entry was not changed.'};
+        } catch (error) { return registrationFailure(error); }
       },
       async contracts(client, serviceKey, owner) {
         if (!client || !serviceKey) return { status: 'ready', contracts: [] };
@@ -60,7 +118,7 @@
         specificationLabel:spec.length>64000?spec.slice(0,64000)+'\n… Preview truncated at 64,000 characters.':spec};
     });
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows };
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();
