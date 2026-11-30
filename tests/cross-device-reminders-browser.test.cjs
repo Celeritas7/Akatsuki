@@ -15,14 +15,17 @@ async function until(predicate,label){
   assert.fail('Timed out: '+label);
 }
 function installFixtureClient(initialOwner){
-  let owner=initialOwner,authListener=null;
+  // support.js may replay helmet scripts; preserve the original client/listeners.
+  if(window.__fixtureSupabaseInstalled)return;
+  window.__fixtureSupabaseInstalled=true;
+  let owner=initialOwner;const authListeners=new Set();
   let serial=0;
   window.fixtureAttempts=[];window.fixtureResponses=[];
   const session=()=>owner?{user:{id:owner,email:owner+'@example.test'},access_token:owner+'-token-'+serial}:null;
-  window.fixtureSwitch=(id,event)=>{owner=id;++serial;authListener?.(event||(id?'SIGNED_IN':'SIGNED_OUT'),session());};
+  window.fixtureSwitch=(id,event)=>{owner=id;++serial;for(const listener of [...authListeners])listener(event||(id?'SIGNED_IN':'SIGNED_OUT'),session());return authListeners.size;};
   const offline=()=>({data:null,error:{message:'Fixture offline — reconnect and retry.'},count:null});
   const shared={
-    auth:{getSession:async()=>({data:{session:session()},error:null}),onAuthStateChange:fn=>{authListener=fn;return {data:{subscription:{unsubscribe(){authListener=null;}}}};},signOut:async()=>{window.fixtureSwitch(null);return {};}},
+    auth:{getSession:async()=>({data:{session:session()},error:null}),onAuthStateChange:fn=>{authListeners.add(fn);return {data:{subscription:{unsubscribe(){authListeners.delete(fn);}}}};},signOut:async()=>{window.fixtureSwitch(null);return {};}},
     async rpc(name,args={}){
       const captured=owner;
       window.fixtureAttempts.push({owner:captured,name,args,online:navigator.onLine});
@@ -200,7 +203,7 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     await summary.getByRole('button',{name:'＋ New reminder (General)',exact:true}).click();
     await sheet(desktop).getByRole('button',{name:'Add task',exact:true}).waitFor();
     await sheet(desktop).getByLabel('Title',{exact:true}).fill('Private unsaved A draft');
-    await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-a','TOKEN_REFRESHED'));
+    assert.equal(await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-a','TOKEN_REFRESHED')),1,'one active Hub Auth callback');
     assert.equal(await sheet(desktop).getByLabel('Title',{exact:true}).inputValue(),'Private unsaved A draft');
     await sheet(desktop).getByRole('button',{name:'Add task',exact:true}).evaluate(el=>{window.fixtureOldSave=el;});
     const seed=async(owner,title,key)=>Tasks(fixture.client(owner,'seed'),'chatak').schedule({sourceTaskId:key,title,type:'check',category:'shopping',
@@ -211,7 +214,7 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     // Hold the old feed response after its owner-A snapshot has been captured.
     const oldFeed=arm('desktop',A,rpcFeed,'old-a-feed');
     await refresh();await until(()=>oldFeed.claimed,'old owner feed held');
-    await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-b'));
+    assert.equal(await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-b')),1,'deliver new owner Auth callback');
     try{
       await alarm(desktop).getByRole('heading',{name:'Owner B private reminder',exact:true}).waitFor({timeout:5000});
     }catch(error){
@@ -232,7 +235,7 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     await alarm(desktop).getByRole('button',{name:'Done',exact:true}).click();
     await until(()=>oldAck.claimed,'old owner acknowledgement held');
     assert.equal(fixture.occurrences.find(o=>o.id===bId).state,'done');
-    await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-a'));
+    assert.equal(await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-a')),1,'deliver return-to-owner Auth callback');
     await alarm(desktop).getByRole('heading',{name:'Owner A private reminder',exact:true}).waitFor();
     oldAck.release.resolve();
     await desktop.waitForFunction(()=>window.fixtureResponses.some(r=>r.tag==='old-b-done'));
@@ -240,7 +243,7 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     assert.equal(fixture.occurrences.find(o=>o.id===aId).state,'scheduled');
     // Sign out with an active alarm; detached action is inert and body unlocked.
     await alarm(desktop).getByRole('button',{name:'Done',exact:true}).evaluate(el=>{window.fixtureOldDone=el;});
-    await desktop.evaluate(()=>window.fixtureSwitch(null));
+    assert.equal(await desktop.evaluate(()=>window.fixtureSwitch(null)),1,'deliver sign-out Auth callback');
     await alarm(desktop).waitFor({state:'detached'});await panel(desktop).waitFor({state:'detached'});
     await summary.getByText('Sign in to view your reminders.',{exact:true}).waitFor();
     assert.notEqual(await desktop.evaluate(()=>document.body.style.overflow),'hidden');
