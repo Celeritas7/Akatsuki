@@ -24,12 +24,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
         akatsuki_contract_requests:[],
         akatsuki_contract_dependencies:[],
+        akatsuki_contract_health:[],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification_text:'{"resources": ["fixture-resource"]}',specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
       // Synthetic fixture only: let the review compare unrelated metadata byte-for-byte.
       window.fixtureRegistryMetadata=()=>JSON.parse(JSON.stringify({
         apps:data.akatsuki_contract_apps,services:data.akatsuki_contract_services,versions:data.akatsuki_contract_versions
       }));
+      window.fixtureHealthEvidence=()=>JSON.parse(JSON.stringify(data.akatsuki_contract_health));
+      window.fixtureHealthRelated=()=>JSON.parse(JSON.stringify({dependencies:data.akatsuki_contract_dependencies,requests:data.akatsuki_contract_requests}));
       window.fixtureCompatibilityEvidence=()=>{
         const versions=data.akatsuki_contract_versions;
         for(const [v,operations] of [['1.2.0',['content.read','progress.read_own']],['1.10.0',['content.read']],['2.0.0',['content.read','progress.read_own']]]){
@@ -58,6 +61,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
               if(table==='akatsuki_task_status'&&fixtureReminderMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_version_text'&&window.fixtureExactMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
+              if(table==='akatsuki_contract_health'&&window.fixtureHealthMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_dependencies'&&window.fixtureDependencyMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_requests'&&window.fixtureAccessTableMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               const rows=(data[source]||[]).filter(r=>filters.every(f=>f(r)));
@@ -72,6 +76,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
           if(await options.accessToken()!=='fixture-token')throw Error('Unexpected account token');
           fixtureWrites.push(name);
           if(window.fixtureDelayNext===name){window.fixtureDelayNext=null;await new Promise(resolve=>{window.fixtureReleaseWrite=()=>{window.fixtureReleaseWrite=null;resolve();};});}
+          if(name==='akatsuki_contract_health_report'){
+            const {p_expected_revision:revision,p_report:m}=args;
+            const rows=data.akatsuki_contract_health;
+            const dep=data.akatsuki_contract_dependencies.find(d=>d.active&&['app_key','service_key','contract_key'].every(k=>d[k]===m[k]));
+            const v=data.akatsuki_contract_versions.find(v=>['published','deprecated'].includes(v.lifecycle)&&['service_key','contract_key','version'].every(k=>v[k]===m[k]));
+            if(!dep||!v)return {error:{code:'55000'}};
+            let row=rows.find(d=>['app_key','service_key','contract_key','version'].every(k=>d[k]===m[k]));
+            if(row?row.revision!==revision:revision!==null)return {error:{code:'40001'}};
+            if(row&&Date.parse(m.observed_at)<=Date.parse(row.observed_at))return {error:{code:'22023'}};
+            const now=new Date().toISOString(),next={...m,user_id:owner,reported_by:owner,reported_at:now,revision:row?row.revision+1:0,
+              last_attempt_at:m.outcome==='unavailable'?row?.last_attempt_at||null:m.observed_at,
+              last_success_at:m.outcome==='success'?m.observed_at:row?.last_success_at||null};
+            if(row)Object.assign(row,next);else{row=next;rows.push(row);}
+            if(window.fixtureLoseHealthAck){window.fixtureLoseHealthAck=false;return {data:null,error:{code:'NETWORK_LOST'}};}
+            return {data:{app_key:row.app_key,service_key:row.service_key,contract_key:row.contract_key,version:row.version,outcome:row.outcome,revision:row.revision}};
+          }
           if(name==='akatsuki_contract_dependency_change'){
             const {p_action:action,p_expected_revision:revision,p_metadata:m}=args;
             const rows=data.akatsuki_contract_dependencies;
@@ -783,6 +803,89 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_dependency_change').length),depWriteStart+5);
     await fits('A3A dependencies 320');
     console.log('PASS A3A real runtime: declaration validation and revisioned edits, editor lock, compatibility and impact, deprecation, missing evidence and recovery');
+
+    // A3B health records are independent of compatibility and access grants.
+    const healthMetadata=await page.evaluate(()=>window.fixtureRegistryMetadata());
+    const healthRelated=await page.evaluate(()=>window.fixtureHealthRelated());
+    await tabs.getByRole('button',{name:'Integration health',exact:true}).click();
+    const health=page.getByRole('region',{name:'Integration health workspace'});
+    const healthForm=health.getByRole('region',{name:'Health observation editor'});
+    const healthService=health.getByLabel('Health service');
+    await healthService.selectOption('new-service');
+    const hUnknown=health.getByRole('article').filter({has:heading('Protected App → compat-contract')});
+    await hUnknown.getByText('Health: unknown',{exact:true}).waitFor();
+    await hUnknown.getByText('Last success: Not recorded',{exact:true}).waitFor();
+    await health.getByRole('article').filter({has:heading('New App → compat-contract')}).getByText('Health: inactive',{exact:true}).waitFor();
+    const healthWriteStart=await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_health_report').length);
+    const times=await page.evaluate(()=>[48*3600000,15*60000,10*60000,5*60000].map(x=>new Date(Date.now()-x).toISOString()));
+    const beginHealth=async(version,outcome,when)=>{
+      await health.getByRole('button',{name:'Record observation',exact:true}).click();
+      await healthForm.getByRole('combobox').nth(0).selectOption('protected-app@compat-contract');
+      await healthForm.getByRole('combobox').nth(1).selectOption(version);
+      await healthForm.getByRole('combobox').nth(2).selectOption(outcome);
+      await healthForm.getByRole('combobox').nth(3).selectOption('online');
+      await healthForm.getByLabel('Observation time (UTC)',{exact:false}).fill(when);
+    };
+    const saveHealth=healthForm.getByRole('button',{name:'Save observation',exact:true});
+    await beginHealth('1.2.0','success','bad timestamp');
+    await saveHealth.click();await health.getByText(/Enter a valid observation time/).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_health_report').length),healthWriteStart);
+    assert.equal(await tabs.getByRole('button',{name:'Dependencies',exact:true}).isDisabled(),true);
+    assert.equal(await health.getByRole('button',{name:'Refresh observations'}).isDisabled(),true);
+    await healthForm.getByLabel('Observation time (UTC)',{exact:false}).fill(times[0]);
+    await healthForm.getByLabel('Cursor age in seconds (optional)').fill('0');
+    await page.evaluate(()=>window.fixtureDelayNext='akatsuki_contract_health_report');
+    await saveHealth.click();await page.waitForFunction(()=>typeof window.fixtureReleaseWrite==='function');
+    assert.equal(await healthForm.getByRole('button',{name:'Cancel observation'}).isDisabled(),true);
+    await page.evaluate(()=>window.fixtureReleaseWrite());
+    const hOld=health.getByRole('article').filter({has:heading('Protected App → compat-contract')}).filter({hasText:'v1.2.0 · deprecated'});
+    await hOld.getByText('Health: stale',{exact:true}).waitFor();
+    await hOld.getByText('Observation evidence',{exact:true}).click();
+    await hOld.getByText('Cursor age: 0 seconds at observation',{exact:true}).waitFor();
+    const successText=await hOld.getByText(/^Last success:/).innerText();
+
+    await beginHealth('1.2.0','failure',times[1]);
+    await saveHealth.click();await health.getByText(/Choose a sanitized error category/).waitFor();
+    await healthForm.getByRole('combobox').nth(4).selectOption('timeout');
+    await saveHealth.click();await hOld.getByText('Health: reported failure',{exact:true}).waitFor();
+    assert.equal(await hOld.getByText(/^Last success:/).innerText(),successText);
+    const attemptText=await hOld.getByText(/^Last attempt:/).innerText();
+    assert.notEqual(attemptText,successText.replace('Last success:','Last attempt:'));
+    await beginHealth('1.2.0','unavailable',times[2]);
+    await saveHealth.click();await hOld.getByText('Health: unavailable',{exact:true}).waitFor();
+    assert.equal(await hOld.getByText(/^Last success:/).innerText(),successText);
+    assert.equal(await hOld.getByText(/^Last attempt:/).innerText(),attemptText);
+
+    // Old reports are rejected locally without another mutation. A new version
+    // starts with independent success/attempt times.
+    await beginHealth('1.2.0','success',times[1]);
+    await saveHealth.click();await health.getByText(/Observation must be newer/).waitFor();
+    await healthForm.getByRole('button',{name:'Cancel observation'}).click();
+    await beginHealth('1.10.0','success',times[3]);
+    await page.evaluate(()=>window.fixtureLoseHealthAck=true);
+    await saveHealth.click();
+    await health.getByText(/Health report was not confirmed/).waitFor();
+    await protection.getByText(/The saved result must be checked/).waitFor();
+    assert.equal(await saveHealth.isDisabled(),true);
+    await healthForm.getByRole('button',{name:'Cancel observation'}).click();
+    const hNew=health.getByRole('article').filter({has:heading('Protected App → compat-contract')}).filter({hasText:'v1.10.0 · published'});
+    await hNew.getByText('Health: reported success',{exact:true}).waitFor();
+    await hOld.getByText('Health: unavailable',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.filter(n=>n==='akatsuki_contract_health_report').length),healthWriteStart+4);
+    const evidence=await page.evaluate(()=>window.fixtureHealthEvidence());
+    assert.equal(evidence.length,2);assert.equal(evidence.find(x=>x.version==='1.2.0').last_success_at,times[0]);
+    assert.equal(evidence.find(x=>x.version==='1.2.0').last_attempt_at,times[1]);assert.equal(evidence.find(x=>x.version==='1.10.0').last_success_at,times[3]);
+    const refreshHealth=health.getByRole('button',{name:'Refresh observations',exact:true});
+    await page.evaluate(()=>window.fixtureHealthMissing=true);
+    await refreshHealth.click();await health.getByText(/Integration health registry is not deployed/).waitFor();
+    assert.equal(await health.getByRole('article').count(),0);
+    await page.evaluate(()=>window.fixtureHealthMissing=false);
+    await refreshHealth.click();await hNew.getByText('Health: reported success',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixtureHealthEvidence()),evidence);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureRegistryMetadata()),healthMetadata);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureHealthRelated()),healthRelated);
+    await fits('A3B health 320');
+    console.log('PASS A3B real runtime: unknown/inactive/stale/reported failure/unavailable/success, preserved clocks, editor protection, lost acknowledgement reconciliation and missing schema recovery');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
