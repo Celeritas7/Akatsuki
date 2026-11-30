@@ -581,3 +581,85 @@ test('A3A approval preflight distinguishes published, deprecated and missing evi
   assert.equal((await a.approvalTarget(fixture({[versions]:{data:[version('one','deprecated')],count:1}}),saved,owner)).status,'ineligible');
   assert.equal((await a.approvalTarget(fixture({[versions]:{error:{code:'42501'}}}),saved,owner)).status,'unknown');
 });
+
+const healthTable='akatsuki_contract_health';
+const healthNow=Date.parse('2026-11-30T10:00:00.000Z'),healthObserved='2026-11-30T09:00:00.000Z';
+const reportRow=(overrides={})=>({user_id:owner,reported_by:owner,app_key:'app-1',service_key:'one',contract_key:'lex',version:'1.0.0',
+  revision:0,outcome:'success',sync_mode:'online',error_code:null,cursor_age_seconds:0,
+  observed_at:healthObserved,reported_at:'2026-11-30T09:01:00.000Z',last_attempt_at:healthObserved,last_success_at:healthObserved,...overrides});
+const healthDraft=(overrides={})=>({...view.healthEditor('one'),dependency:'app-1@lex',version:'1.0.0',outcome:'success',sync_mode:'online',cursor_age_seconds:'0',observed_at:healthObserved,...overrides});
+test('A3B observation inputs validate actual result, UTC calendar, sanitized error, cursor and exact eligible target',()=>{
+  const make=(editor=healthDraft(),rows=[],deps=[depRow()],vs=[candidate('1.0.0')],as=[app('app-1')],s=service('one'))=>view.healthChange(editor,deps,vs,rows,as,s,healthNow);
+  const change=make();
+  assert.equal(change.expected_revision,null);
+  assert.deepEqual(change.report,{app_key:'app-1',service_key:'one',contract_key:'lex',version:'1.0.0',outcome:'success',sync_mode:'online',error_code:null,cursor_age_seconds:0,observed_at:healthObserved});
+  for(const bad of [{outcome:''},{outcome:'healthy'},{sync_mode:'automatic'},{version:'2.0.0'},
+    {outcome:'failure',error_code:''},{outcome:'failure',error_code:'secret stack trace'},
+    {cursor_age_seconds:'-1'},{cursor_age_seconds:'1.5'},{cursor_age_seconds:'31536001'},
+    {observed_at:'2026-02-30T00:00:00.000Z'},{observed_at:'2026-11-30T10:00:00.001Z'},{observed_at:'2026-11-30T09:00:00+00:00'}])
+    assert.throws(()=>make(healthDraft(bad)));
+  assert.throws(()=>make(healthDraft(),[reportRow()]),/newer/);
+  assert.throws(()=>make(healthDraft(),[],[depRow({active:false})]),/active dependency/);
+  assert.throws(()=>make(healthDraft(),[],[depRow()],[candidate('1.0.0',undefined,undefined,{lifecycle:'draft'})]),/exact published/);
+  assert.throws(()=>make(healthDraft(),[],[depRow()],[candidate('1.0.0')],[{...app('app-1'),lifecycle:'retired'}]),/active dependency/);
+  const update=make(healthDraft({outcome:'failure',error_code:'timeout',observed_at:'2026-11-30T09:30:00.000Z',raw_error:'not transported'}),[reportRow()]);
+  assert.equal(update.expected_revision,0);assert.equal(update.report.error_code,'timeout');assert(!Object.hasOwn(update.report,'raw_error'));
+  const unavailable=make(healthDraft({outcome:'unavailable',cursor_age_seconds:'22',error_code:'network'}));
+  assert.equal(unavailable.report.cursor_age_seconds,null);assert.equal(unavailable.report.error_code,null);
+});
+test('A3B no report, stale, failed, unavailable and inactive are distinct; refresh does not renew observation',()=>{
+  const row=reportRow(),v=candidate('1.0.0');
+  const assess=(r,eligible=true,version=v,now=healthNow)=>view.healthAssessment(r,eligible,version,now).status;
+  assert.equal(assess(null),'unknown');
+  assert.equal(assess(row),'reported success');
+  assert.equal(assess(row,true,v,Date.parse(healthObserved)+86400000-1),'reported success');
+  assert.equal(assess(row,true,v,Date.parse(healthObserved)+86400000),'stale');
+  assert.equal(assess({...row,reported_at:'2026-12-01T09:00:00.000Z'},true,v,Date.parse('2026-12-01T09:01:00.000Z')),'stale');
+  assert.equal(assess({...row,outcome:'failure',error_code:'network'}),'reported failure');
+  assert.equal(assess({...row,outcome:'unavailable'}),'unavailable');
+  assert.equal(assess(row,false),'inactive');assert.equal(assess(row,null),'unknown');
+  assert.equal(assess(row,true,null),'unknown');
+  assert.equal(assess(row,true,v,Date.parse('2026-11-30T09:00:00.000Z')),'unknown');
+  const rows=view.healthRows([depRow(),depRow({app_key:'app-2'})],[row],[v],[app('app-1'),app('app-2')],service('one'),'',healthNow);
+  assert.equal(rows.length,2);assert.equal(rows[0].status,'reported success');assert.equal(rows[1].status,'unknown');assert.equal(rows[1].successLabel,'Not recorded');
+  assert.equal(rows[0].cursorLabel,'0 seconds at observation');
+  assert.equal(view.healthRows([depRow()],[row],[v],[],service('one'),'',healthNow)[0].status,'unknown');
+});
+test('A3B health reads enforce owner/service/reporter and complete evidence; ack must identify exact target and revision',async()=>{
+  const row=reportRow(),v=candidate('1.0.0'),a=view.adapter(Registry);
+  const f=(r=row)=>fixture({[depTable]:{data:[depRow()],count:1},[healthTable]:{data:[r],count:1},[versions]:{data:[v],count:1}});
+  const c=f();const loaded=await a.health(c,'one',owner);
+  assert.equal(loaded.status,'ready');assert.equal(loaded.reports.length,1);
+  assert(c.calls.some(x=>x[0]===healthTable&&x[1]==='eq'&&x[2]==='user_id'&&x[3]===owner));
+  for(const bad of [reportRow({reported_by:'other'}),reportRow({user_id:'other'}),reportRow({service_key:'two'}),reportRow({last_success_at:null}),reportRow({error_code:'credential'}),reportRow({observed_at:'bad'}),reportRow({app_key:'app-2'})])
+    assert.equal((await a.health(f(bad),'one',owner)).status,'error');
+  const missing=await a.health(fixture({[depTable]:{data:[depRow()],count:1},[healthTable]:{error:{code:'PGRST205'}},[versions]:{data:[v],count:1}}),'one',owner);
+  assert.equal(missing.status,'unavailable');assert.deepEqual(missing.reports,[]);
+  const change=view.healthChange(healthDraft(),[depRow()],[v],[],[app('app-1')],service('one'),healthNow);
+  const calls=[];let response={data:{...change.report,revision:0}};
+  const client={from(){throw Error('No table writes')},rpc:async(name,args)=>{calls.push([name,args]);return response}};
+  assert.equal((await a.reportHealth(client,change,owner)).status,'ready');
+  assert.deepEqual(calls[0],['akatsuki_contract_health_report',{p_expected_revision:null,p_report:change.report}]);
+  response={data:{...response.data,version:'2.0.0'}};assert.equal((await a.reportHealth(client,change,owner)).reconcile,true);
+});
+test('A3B shared editor lock and pinned write remain isolated through account A-B-A replacement',async()=>{
+  let resolve,reads=0;
+  const c=registrationLogic({reportHealth:()=>new Promise(r=>resolve=r),health:async()=>{reads++;return {status:'ready',dependencies:[depRow()],versions:[candidate('1.0.0')],reports:[]}}});
+  c.registrationClient=()=>({});
+  Object.assign(c.state,{contractsTab:'health',contractApps:[app('app-1')],contractServices:[service('one'),service('two')],
+    healthService:'one',healthStatus:'ready',healthDependencies:[depRow()],healthVersions:[candidate('1.0.0')]});
+  c.openHealthEditor(c.accountTicket(),c._healthEpoch);
+  const ticket=c.accountTicket(),epoch=c._healthEpoch;
+  c.editHealth('dependency','app-1@lex',ticket,epoch);
+  c.editHealth('version','1.0.0',ticket,epoch);
+  c.editHealth('outcome','success',ticket,epoch);
+  c.editHealth('observed_at',new Date(Date.now()-60000).toISOString(),ticket,epoch);
+  c.setContractTab('requests');await c.selectHealthService('two',ticket,epoch);
+  assert.equal(c.state.contractsTab,'health');assert.equal(c.state.healthService,'one');assert.equal(c.state.healthEditor.version,'1.0.0');
+  const write=c.submitHealth(ticket,epoch);c.cancelActiveRegistryEditor();
+  assert.equal(c.registryPending(),true);
+  c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+  c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
+  clearTimeout(c._contractsQueued);resolve({status:'ready',message:'stale observation'});await write;
+  assert.equal(c.state.healthEditor,null);assert.equal(c.state.healthReports.length,0);assert.equal(c.state.healthMessage,'');assert.equal(reads,0);
+});
