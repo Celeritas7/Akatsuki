@@ -1,0 +1,38 @@
+{
+  "api_version": "1.0",
+  "provider_repository": "Celeritas7/transit-atlas",
+  "provider_commit": "08b2275b66d81927e24f1035e5221d129218bfaf",
+  "contract_status": "repository-only-not-deployed",
+  "operations": [
+    "stations.read"
+  ],
+  "auth_modes": [
+    "scoped-server-credential"
+  ],
+  "route": {
+    "method": "GET",
+    "path": "/functions/v1/transit-atlas-client/v1/stations",
+    "service_scope": "stations:read",
+    "query": [
+      "networkId",
+      "revision",
+      "q"
+    ],
+    "revision": "exact-published-revision",
+    "response": [
+      "apiVersion",
+      "snapshot",
+      "result",
+      "inputFreshness",
+      "rateLimit",
+      "engineBuildSha256",
+      "generatedAt",
+      "requestId"
+    ]
+  },
+  "consumer_runtime": "server-only",
+  "read_only": true,
+  "health_metadata_only": true,
+  "registry_approval": "metadata-only",
+  "fallback": "none"
+}

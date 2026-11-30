@@ -70,3 +70,4 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a3a.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a3b.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a3c.sql
+          psql -X -v ON_ERROR_STOP=1 -v "pilot_spec=$(cat tests/fixtures/t2-solitro-stations.json)" -f tests/contract-registry-t2.sql
