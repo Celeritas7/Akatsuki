@@ -1,0 +1,15 @@
+# SEC2 — Registry authorization acceptance (isolated)
+
+Baseline: Review 4 merged main `5de523c69602b065eb8d6616ab4704d3c1859034`. SEC1-D Roadmap Advanced #42 is merged at `9888e33f0ec517c9d8ae82769465837141f096b6`; its reported exact-head acceptance is 176 existing access tests, 62 browser tests and 6 new reminder tests. SEC1 corrections are source-app changes; SEC2 is the registry boundary, not SEC3's fresh cross-app transition regression.
+
+## Scope and evidence
+
+- All nine registry migrations reviewed. Ten owner-scoped RLS tables, two security-invoker projections, five browser-facing SECURITY DEFINER write RPCs with empty search paths, and two internal functions. Browser roles have owner reads, not direct mutation or delegation rights. Registration, publication, requests, approval, dependencies and health are metadata; they do not mint credentials or authorize independent service calls.
+- New `tests/contract-registry-sec2.sql` runs after the existing lifecycle suite in disposable PostgreSQL 17. It checks the exact effective relation/function inventories (including inherited and column grants), actual role execution, seeded same-key owners, foreign mutation attempts, unchanged owner A data, invalid privilege/identity fields, missing subject and anonymous denial. All data is synthetic and rolled back.
+- Existing Akatsuki UI account-epoch tests cover stale reads/actions, logout and same-owner refresh; the existing T2 implementation-backed service tests cover the independent Solitro credential, hash/scope, expiry, network/revision, browser denial, revocation and outage. Re-run these rather than introducing another provider or fake live authorization. SEC3 will re-pin corrected source implementations and test their transitions together.
+
+## Findings and limits
+
+- **SEC2-F1 (credential hygiene, open):** registration UI rejects URL userinfo, but the database table checks only the HTTPS prefix and length; the registration RPC forwards allowed URL fields. A direct authenticated RPC can therefore store a credential-bearing URL in its own registry. This is not evidence of a foreign-owner read, credential issuance or live incident. Before production activation, align server-side registration URL validation with the UI; do not rewrite existing records without review. Contract specifications and notes are descriptive free-form content, not a secret store; do not claim arbitrary strings are automatically secret-free. No real credentials used in this PR.
+- Disposable PostgreSQL simulates `auth.uid()` using a fixture claim. It does not certify deployed Auth token validation, live REST exposure, project-specific role memberships/default grants, actual service-side credentials, or physical device behavior. Hosted acceptance and effective hosted grants remain pending separate explicit approval.
+- No production database access, migration, runtime change, provider activation, PC recovery or new integration. Application version unchanged. The isolated checks are acceptance evidence only, not a production GO decision. Resolve SEC2-F1 before closing the credential-handling gate. Manual merge only after exact-head CI succeeds.
