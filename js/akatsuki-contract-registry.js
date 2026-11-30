@@ -48,6 +48,22 @@
       registerService: metadata => register('service',metadata),
       listApps: () => query('akatsuki_contract_apps',q => q.order('app_key')),
       listServices: () => query('akatsuki_contract_services',q => q.order('service_key')),
+      // A3B observations are owned reports, not downstream service health probes.
+      listHealth: serviceKey => {
+        if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
+        return query('akatsuki_contract_health',q=>q.eq('service_key',serviceKey).order('contract_key').order('app_key').order('version'),
+          row=>validVersionIdentity(row,serviceKey)&&typeof row.app_key==='string'&&
+            Number.isInteger(row.revision)&&row.revision>=0&&row.reported_by===owner,
+          'user_id,app_key,service_key,contract_key,version,revision,outcome,sync_mode,error_code,cursor_age_seconds,observed_at,reported_at,reported_by,last_attempt_at,last_success_at');
+      },
+      reportHealth: async change => {
+        if(!owner)throw new Error('Owner required');
+        const {data,error}=await client.rpc('akatsuki_contract_health_report',{
+          p_expected_revision:change.expected_revision,p_report:change.report
+        });
+        if(error)throw error;
+        return data;
+      },
       // Dependency declarations never grant access. Only the owner can write via RPC.
       listDependencies: serviceKey => {
         if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
