@@ -145,7 +145,15 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     // failure before dispatch. The user's form stays open and no queue replays.
     await mobileContext.setOffline(true);await mobile.waitForFunction(()=>!navigator.onLine);
     await add.click();
-    await sheet(mobile).getByText('Fixture offline — reconnect and retry.',{exact:true}).waitFor();
+    try{
+      await sheet(mobile).getByText('Fixture offline — reconnect and retry.',{exact:true}).waitFor({timeout:5000});
+    }catch(error){
+      const observed=await mobile.evaluate(()=>{
+        const box=document.querySelector('[data-akatsuki-broadcast-panel]')?.shadowRoot?.querySelector('.box');
+        return {online:navigator.onLine,now:new Date().toISOString(),clock:Date.now(),message:box?.querySelector('.save-bar .msg')?.textContent,inputs:[...(box?.querySelectorAll('input,select')||[])].map(e=>[e.type,e.value]),text:box?.innerText,attempts:window.fixtureAttempts,componentError:window.fixtureComponent.state.reminderError};
+      });
+      throw Error('Offline save observation: '+JSON.stringify({observed,errors}),{cause:error});
+    }
     assert.equal(saves().length,0);assert.equal(await add.isEnabled(),true);
     assert.equal(await sheet(mobile).getByLabel('Title',{exact:true}).inputValue(),'Check price: Cross-device soap');
     const offlineKey=await mobile.evaluate(()=>window.fixtureAttempts.find(a=>a.name==='akatsuki_app_task_save').args.p_request_id);
