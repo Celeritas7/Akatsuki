@@ -48,6 +48,23 @@
       registerService: metadata => register('service',metadata),
       listApps: () => query('akatsuki_contract_apps',q => q.order('app_key')),
       listServices: () => query('akatsuki_contract_services',q => q.order('service_key')),
+      // A3C: one ordered, bounded history read; exact count distinguishes a
+      // complete recent slice from a truncated/failed response.
+      listActivity: async (serviceKey='',category='') => {
+        if(!owner||(serviceKey!==''&&!validService(serviceKey))||
+          !['','version','request','dependency','health'].includes(category))throw {code:'AK_SCOPE'};
+        let q=client.from('akatsuki_contract_activity').select(
+          'user_id,actor_id,event_key,category,app_key,service_key,contract_key,version,request_id,revision,action,result,occurred_at_utc,specification_sha256,min_version,max_version,observed_at_utc,sync_mode,error_code',
+          {count:'exact'}).eq('user_id',owner);
+        if(serviceKey)q=q.eq('service_key',serviceKey);
+        if(category)q=q.eq('category',category);
+        const {data,error,count}=await q.order('event_at',{ascending:false}).order('event_key',{ascending:true}).limit(100);
+        if(error)throw error;
+        if(!Array.isArray(data)||!Number.isSafeInteger(count)||count<0||data.length!==Math.min(count,100))throw {code:'AK_INCOMPLETE'};
+        if(data.some(row=>!row||row.user_id!==owner||row.actor_id!==owner||
+          (serviceKey&&row.service_key!==serviceKey)||(category&&row.category!==category)))throw {code:'AK_SCOPE'};
+        return {events:data,total:count};
+      },
       // A3B observations are owned reports, not downstream service health probes.
       listHealth: serviceKey => {
         if(!owner||!validService(serviceKey))throw new Error('Owner and valid service key required');
