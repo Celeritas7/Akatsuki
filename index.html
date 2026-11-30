@@ -31,6 +31,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0"></script>
   <script src="js/config.js"></script>
   <script src="js/akatsuki-location.js"></script>
+  <script src="js/akatsuki-place-visit.js"></script>
   <script src="js/akatsuki-broadcast.js"></script>
   <script src="js/akatsuki-broadcast-panel.js"></script>
   <script src="js/akatsuki-contract-registry.js"></script>
@@ -1145,32 +1146,66 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
               </div>
               <div style="display:flex; flex-wrap:wrap; gap:8px">
                 <sc-for list="{{ namePlaces }}" as="np" hint-placeholder-count="4">
-                  <button onClick="{{ np.pick }}" disabled="{{ nameBusy }}" style="display:flex; align-items:baseline; gap:6px; min-height:44px; padding:8px 14px; border-radius:999px; background:var(--bg-secondary); border:1px solid {{ np.border }}; color:var(--text-primary); font:inherit; font-size:.9rem; cursor:pointer" style-hover="border-color:#f97316">{{ np.label }}<span style="font-size:.72rem; color:var(--text-muted)">{{ np.cls }}</span></button>
+                  <button onClick="{{ np.pick }}" disabled="{{ nameDisabled }}" style="display:flex; align-items:baseline; gap:6px; min-height:44px; padding:8px 14px; border-radius:999px; background:var(--bg-secondary); border:1px solid {{ np.border }}; color:var(--text-primary); font:inherit; font-size:.9rem; cursor:pointer" style-hover="border-color:#f97316">{{ np.label }}<span style="font-size:.72rem; color:var(--text-muted)">{{ np.cls }}</span></button>
                 </sc-for>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
-                <input type="text" placeholder="New place, e.g. Home" value="{{ nameLabel }}" onChange="{{ setNameLabel }}" onKeyDown="{{ nameKey }}" style="flex:1 1 180px; min-width:0; min-height:44px; box-sizing:border-box; background:var(--bg-secondary); border:1px solid var(--border-color); color:var(--text-primary); border-radius:10px; padding:10px 12px; font:inherit">
-                <select value="{{ nameClass }}" onChange="{{ setNameClass }}" style="min-height:44px; background:var(--bg-secondary); border:1px solid var(--border-color); color:var(--text-primary); border-radius:10px; padding:10px 12px; font:inherit">
+                <input type="text" placeholder="New place, e.g. Home" disabled="{{ nameDisabled }}" value="{{ nameLabel }}" onChange="{{ setNameLabel }}" onKeyDown="{{ nameKey }}" style="flex:1 1 180px; min-width:0; min-height:44px; box-sizing:border-box; background:var(--bg-secondary); border:1px solid var(--border-color); color:var(--text-primary); border-radius:10px; padding:10px 12px; font:inherit">
+                <select value="{{ nameClass }}" disabled="{{ nameDisabled }}" onChange="{{ setNameClass }}" style="min-height:44px; background:var(--bg-secondary); border:1px solid var(--border-color); color:var(--text-primary); border-radius:10px; padding:10px 12px; font:inherit">
                   <sc-for list="{{ nameClasses }}" as="nc" hint-placeholder-count="5"><option value="{{ nc.v }}">{{ nc.v }}</option></sc-for>
                 </select>
-                <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" size="sm" accent="review" on-click="{{ nameSave }}" hint-size="auto,44px">Save here</x-import>
+                <button type="button" onClick="{{ nameSave }}" disabled="{{ nameDisabled }}" style="min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid #f97316;background:var(--bg-secondary);color:var(--text-primary);font:inherit">Review new place</button>
                 <sc-if value="{{ nameOpen }}" hint-placeholder-val="{{ false }}">
-                  <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" size="sm" variant="ghost" on-click="{{ nameCancel }}" hint-size="auto,44px">Cancel</x-import>
+                  <button type="button" onClick="{{ nameCancel }}" disabled="{{ nameDisabled }}" style="min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font:inherit">Cancel</button>
                 </sc-if>
               </div>
             </div>
           </sc-if>
           <sc-if value="{{ nameHasMsg }}" hint-placeholder-val="{{ false }}">
-            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 4px">
-              <span style="font-size:.85rem; color: {{ nameMsgColor }}; text-wrap:pretty">{{ nameMsg }}</span>
-              <sc-if value="{{ nameCanMove }}" hint-placeholder-val="{{ false }}">
-                <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" size="sm" variant="secondary" on-click="{{ nameMove }}" hint-size="auto,44px">Move it here</x-import>
-              </sc-if>
-            </div>
+            <div role="status" style="font-size:.85rem;color:{{ nameMsgColor }};overflow-wrap:anywhere;padding:0 4px">{{ nameMsg }}</div>
+          </sc-if>
+          <sc-if value="{{ nameReviewShow }}" hint-placeholder-val="{{ false }}">
+            <section aria-label="Review place and visits" style="display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:var(--radius-xl);background:var(--bg-card);border:1px solid #f97316">
+              <h3 style="margin:0;font-size:1rem">Review place and visits</h3>
+              <strong style="overflow-wrap:anywhere">{{ nameReviewTitle }}</strong>
+              <div style="font-size:.85rem;color:var(--text-secondary);overflow-wrap:anywhere">ID: {{ nameReviewID }}</div>
+              <div style="font-size:.9rem;overflow-wrap:anywhere">Saved coordinates: {{ nameReviewOld }}<br>Recorded visit coordinates: {{ nameReviewNew }}<br>Radius for a pin or move: {{ nameReviewRadius }} m</div>
+              <p style="margin:0;font-size:.85rem;color:var(--text-secondary)">Review all {{ nameReviewCount }} affected visits below. Moving a place changes its saved coordinates; assigning without moving keeps them. Restoring a retired place is an explicit separate choice.</p>
+              <div style="max-height:240px;overflow:auto;min-width:0;border:1px solid var(--border-color);border-radius:10px">
+                <sc-for list="{{ nameReviewVisits }}" as="nv" hint-placeholder-count="2">
+                  <div style="padding:10px 12px;border-bottom:1px solid var(--border-color);font-size:.82rem;overflow-wrap:anywhere"><strong>{{ nv.identity }}</strong><div style="color:var(--text-secondary)">{{ nv.detail }}</div></div>
+                </sc-for>
+              </div>
+              <details><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center">Exact reviewed records and revision</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:.75rem">{{ nameReviewDetails }}</pre></details>
+              <sc-if value="{{ nameReviewStale }}" hint-placeholder-val="{{ false }}"><div role="alert" style="color:#f97316">Current visit changed. Cancel and review again; this revision will not be refreshed automatically.</div></sc-if>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <sc-for list="{{ nameReviewOptions }}" as="no" hint-placeholder-count="2">
+                  <button type="button" onClick="{{ no.run }}" disabled="{{ nameReviewDisabled }}" style="min-height:44px;max-width:100%;padding:10px 12px;border-radius:10px;border:1px solid #f97316;background:var(--bg-secondary);color:var(--text-primary);font:inherit;overflow-wrap:anywhere">{{ no.label }}</button>
+                </sc-for>
+                <button type="button" onClick="{{ nameReviewCancel }}" disabled="{{ nameBusy }}" style="min-height:44px;padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font:inherit">Cancel review</button>
+              </div>
+            </section>
+          </sc-if>
+          <sc-if value="{{ nameRecoveryShow }}" hint-placeholder-val="{{ false }}">
+            <section aria-label="Retained place requests" style="display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px;border:1px solid var(--border-color);border-radius:var(--radius-xl);background:var(--bg-card)">
+              <h3 style="margin:0;font-size:1rem">Retained place requests</h3>
+              <p style="margin:0;font-size:.85rem;color:var(--text-secondary)">Nothing is sent automatically. Retry an uncertain request with its original ID, or acknowledge a conflict or rejection after reviewing the evidence.</p>
+              <sc-if value="{{ nameJournalError }}" hint-placeholder-val="{{ false }}"><div role="alert" style="color:#f97316">{{ nameJournalMessage }}</div></sc-if>
+              <sc-for list="{{ nameRequests }}" as="nr" hint-placeholder-count="1">
+                <article style="display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px;border:1px solid var(--border-color);border-radius:10px;overflow-wrap:anywhere">
+                  <strong>{{ nr.title }}</strong><span style="color:#f97316">{{ nr.status }}</span><span style="font-size:.82rem">{{ nr.identity }}</span>
+                  <details><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center">Original reviewed records and exact request</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:.75rem">{{ nr.details }}</pre></details>
+                  <sc-if value="{{ nr.hasOutcome }}" hint-placeholder-val="{{ false }}"><details><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center">Current server outcome</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:.75rem">{{ nr.outcome }}</pre></details></sc-if>
+                  <sc-if value="{{ nr.pending }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ nr.retry }}" disabled="{{ nameRecoveryDisabled }}" style="min-height:44px;padding:10px;border-radius:10px;border:1px solid #f97316;background:var(--bg-secondary);color:var(--text-primary);font:inherit">Retry exact request</button></sc-if>
+                  <sc-if value="{{ nr.hasOutcome }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ nr.ack }}" disabled="{{ nameRecoveryDisabled }}" style="min-height:44px;padding:10px;border-radius:10px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font:inherit">Acknowledge and review again</button></sc-if>
+                </article>
+              </sc-for>
+              <button type="button" onClick="{{ nameRefreshRecovery }}" style="align-self:flex-start;min-height:44px;padding:10px;border-radius:10px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font:inherit">Refresh recovery list</button>
+            </section>
           </sc-if>
           <sc-if value="{{ nameRenameShow }}" hint-placeholder-val="{{ false }}">
             <div style="display:flex; justify-content:flex-end">
-              <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" size="sm" variant="ghost" on-click="{{ nameReopen }}" hint-size="auto,44px">Wrong place? Rename this spot</x-import>
+              <x-import component-from-global-scope="ScripturaDesignSystem_72b484.Button" size="sm" variant="ghost" on-click="{{ nameReopen }}" hint-size="auto,44px">Wrong place? Change this spot</x-import>
             </div>
           </sc-if>
           <sc-if value="{{ locVisitsEmpty }}" hint-placeholder-val="{{ false }}">
@@ -1476,6 +1511,9 @@ class Component extends DCLogic {
   _hubRequest = 0;
   _healthRequest = 0;
   _visitsRequest = 0;
+  _nameApi = null;
+  _nameFlight = null;
+  _nameReviewedVisit = null;
   _locRequest = 0;
   accountTicket() {
     const owner=this.state.session?.user?.id||null;
@@ -1495,13 +1533,14 @@ class Component extends DCLogic {
       clearTimeout(this._accountQueued); clearTimeout(this._ft);
       if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
       this.locStop(false);
-      this._myNow=null;
+      this._myNow=null;this._nameApi=null;this._nameFlight=null;this._nameReviewedVisit=null;
       const daily=this._dailySeed || {};
       this.setState({...JSON.parse(JSON.stringify(daily)),session:session||null,
         live:null,apps:null,liveBusy:false,liveOwner:null,liveError:'',
         health:null,healthErr:'',visits:null,visitsErr:'',whereNow:[],places:[],placeClasses:[],
         loc:'off',locErr:'',reg:{...this.REG0},compose:false,settingsOpen:false,
-        nameOpen:false,nameBusy:false,nameErr:false,nameFar:null,nameLabel:'',nameClass:'home',nameMsg:'',
+        nameOpen:false,nameBusy:false,nameErr:false,nameLabel:'',nameClass:'home',nameMsg:'',
+        nameReview:null,namePending:[],nameJournalErr:'',
         flare:false,authMsg:'',authEmail:'',oauthBusy:false,authChecked:true});
       this.resetToday(session);
       this.resetContracts(session);
@@ -1513,6 +1552,7 @@ class Component extends DCLogic {
             this.broadcastH=window.AkatsukiBroadcast(this.sb,'akatsuki',{owner, isCurrent:()=>this.accountCurrent(ticket)});
             this.broadcastH.start();
           }
+          this.nameRecovery(ticket);
           this.loadLive();
         },0);
       }
@@ -1641,6 +1681,10 @@ class Component extends DCLogic {
   selectView(view) {
     if(this.state.view==='contracts'&&!this.registryMayNavigate())return;
     const next={view,compose:false};
+    if(this.state.view==='hub'&&view!=='hub') {
+      this._nameFlight=null;this._nameReviewedVisit=null;
+      Object.assign(next,{nameReview:null,nameBusy:false,nameOpen:false,nameLabel:'',nameMsg:''});
+    }
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
     if(this.state.view==='contracts' && view!=='contracts') {
       ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity();
@@ -1648,6 +1692,7 @@ class Component extends DCLogic {
       Object.assign(next,this.emptyContracts('idle'));
     }
     this.setState(next,()=>{
+      if(view==='hub') this.nameRecovery(this.accountTicket());
       if(view==='contracts') this.loadContracts();
       if(['today','reminders'].includes(view)) this.loadToday();
     });
@@ -2369,38 +2414,134 @@ class Component extends DCLogic {
     const ticket=this.accountTicket();if(!this.sb||!ticket)return;
     const request=++this._visitsRequest;
     const current=()=>this.accountCurrent(ticket)&&request===this._visitsRequest;
+    this.nameRecovery(ticket);
     try {
       const [v,n,p,c]=await Promise.all([
         this.sb.from('akatsuki_visits_recent').select('*').order('since',{ascending:false}).limit(8),
         this.sb.from('akatsuki_where_now').select('*'),
-        this.sb.from('akatsuki_places').select('user_id,id,label,class').eq('user_id',ticket.owner).is('retired_at',null).order('ord').order('label'),
+        this.sb.from('akatsuki_places').select('user_id,id,label,class,retired_at').eq('user_id',ticket.owner).order('ord').order('label'),
         this.sb.from('akatsuki_vocab').select('schema').eq('user_id',ticket.owner).eq('ns','enum').eq('id','place_class').maybeSingle()
       ]);
       if(!current())return;
-      this.setState({visits:v.error?null:v.data,visitsErr:v.error?'Visits unavailable.':'',whereNow:n.error?[]:n.data,
+      const whereNow=n.error||!Array.isArray(n.data)?[]:n.data;
+      const previous=this.nameCurrentVisit(),next=this.nameCurrentVisit(whereNow);
+      const sameKey=window.AkatsukiPlaceVisit?.sameVisit(previous,next);
+      const reset=previous&&!sameKey&&!this.state.nameReview&&!this._nameFlight?{nameOpen:false,nameLabel:'',nameMsg:'Current visit changed. Select the new visit before making changes.',nameErr:true}:{};
+      this.setState({...reset,visits:v.error?null:v.data,visitsErr:v.error?'Visits unavailable.':'',whereNow,
         places:p.error||!Array.isArray(p.data)||p.data.some(row=>row.user_id!==ticket.owner)?[]:p.data,
-        placeClasses:c.data?.schema?.values||['out']});
+        placeClasses:(!c.error&&Array.isArray(c.data?.schema?.values)?c.data.schema.values:[]).filter(x=>['home','office','transit','cafe','out'].includes(x))});
     }catch(e){if(current())this.setState({visits:null,visitsErr:'Visits unavailable.',whereNow:[],places:[]});}
   }
-  // R035: name the spot of the current visit. Sends the visit key only — the hub owns the coordinates.
-  async placeHere(placeId,move,ticket=this.accountTicket()) {
-    const w=this._myNow,S=this.state;if(!this.accountCurrent(ticket)||!w||S.nameBusy)return;
-    const label = placeId ? null : (S.nameLabel || '').trim();
-    if (!placeId && !label) { this.setState({ nameMsg: 'Type a name, or pick a place above.', nameErr: true, nameFar: null }); return; }
-    this.setState({ nameBusy: true, nameMsg: '', nameFar: null });
-    const { data, error } = await this.sb.rpc('akatsuki_place_here', { p_device: w.device, p_since: w.since, p_place_id: placeId || null,
-      p_label: label, p_class: placeId ? null : (S.nameClass || 'home'), p_move: !!move, p_app: 'akatsuki' });
-    if(!this.accountCurrent(ticket))return;
-    if (error) {
-      const far = error.code === 'AK116';
-      this.setState({ nameBusy: false, nameErr: true, nameFar: far ? { placeId } : null,
-        nameMsg: far ? error.message + '. Move it here?' : 'Could not save: ' + error.message });
-      return;
+  // N7B: the displayed visit is a read-only selection, not permission to
+  // change coordinates. Pin each RPC to the original authenticated owner.
+  nameCurrentVisit(rows=this.state.whereNow||[]) {
+    return rows.find(w=>this.locH&&w.device===this.locH.device)||rows[0]||null;
+  }
+  nameSelectionCurrent(ticket,displayed) {
+    return this.accountCurrent(ticket)&&this.state.view==='hub'&&!!displayed&&
+      !!window.AkatsukiPlaceVisit&&window.AkatsukiPlaceVisit.same(displayed,this.nameCurrentVisit());
+  }
+  nameApi(ticket) {
+    if(!this.accountCurrent(ticket)||!window.AkatsukiPlaceVisit)throw Error('Reviewed place changes unavailable.');
+    if(!this._nameApi) {
+      this._nameApi=window.AkatsukiPlaceVisit.open({owner:ticket.owner,current:()=>this.accountCurrent(ticket),
+        client:()=>{
+          if(!this.accountCurrent(ticket))throw Error('Location account changed');
+          return this.registrationClient(this.state.session?.access_token);
+        }});
     }
-    const r = (data || [])[0] || {};
-    this.setState({ nameBusy: false, nameErr: false, nameOpen: false, nameLabel: '', nameFar: null,
-      nameMsg: `Here is ${r.label} (${r.class})` + (r.status === 'moved' ? ', moved' : '') + ` · ${r.renamed} visit${r.renamed === 1 ? '' : 's'} labelled.` });
-    this.loadVisits();
+    return this._nameApi;
+  }
+  nameRecovery(ticket) {
+    if(!this.accountCurrent(ticket))return;
+    try {this.setState({namePending:this.nameApi(ticket).list(),nameJournalErr:''});}
+    catch(e){this.setState({namePending:[],nameJournalErr:'Location recovery unavailable. Retained requests have not been removed.'});}
+  }
+  nameStart(ticket) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='hub'||this._nameFlight)return null;
+    const flight={ticket};this._nameFlight=flight;
+    this.setState({nameBusy:true,nameErr:false,nameMsg:''});return flight;
+  }
+  nameFlightCurrent(flight) {
+    return this._nameFlight===flight&&this.accountCurrent(flight.ticket)&&this.state.view==='hub';
+  }
+  nameEnd(flight,patch) {
+    if(!this.nameFlightCurrent(flight))return;
+    this._nameFlight=null;this.setState({nameBusy:false,...patch});this.nameRecovery(flight.ticket);
+  }
+  async placeHere(placeId,_legacyMove,ticket=this.accountTicket(),displayed=this._myNow,selected=null) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='hub'||this._nameFlight||this.state.nameReview)return;
+    if(!this.nameSelectionCurrent(ticket,displayed)){
+      this.setState({nameErr:true,nameMsg:'Current visit changed. Refresh and select it again.'});return;
+    }
+    // Bind the selected place identity to the exact rendered catalog row.
+    if(placeId&&(!selected||!(this.state.places||[]).some(p=>window.AkatsukiPlaceVisit.same(p,selected))||selected.id!==placeId)){
+      this.setState({nameErr:true,nameMsg:'Place selection changed. Refresh and select it again.'});return;
+    }
+    const flight=this.nameStart(ticket);if(!flight)return;
+    try {
+      const api=this.nameApi(ticket),draft=placeId?null:{label:(this.state.nameLabel||'').trim(),class:this.state.nameClass||'home'};
+      if(draft&&!draft.label)throw Error('Type a name, or select a saved place.');
+      const id=placeId||api.newPlaceId(draft.label);
+      const review=await api.review(displayed,id,draft);
+      if(!this.nameFlightCurrent(flight))return;
+      if(!this.nameSelectionCurrent(ticket,displayed)){
+        this.nameEnd(flight,{nameErr:true,nameMsg:'Current visit changed during review. Select it again.'});return;
+      }
+      this._nameReviewedVisit=displayed;
+      this.nameEnd(flight,{nameReview:review,nameMsg:'Review the exact coordinates and affected visits before confirming.'});
+    } catch(e){
+      this.nameEnd(flight,{nameErr:true,nameMsg:'No place change sent. '+e.message});
+    }
+  }
+  cancelNameReview(ticket,review) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='hub'||this._nameFlight||this.state.nameReview!==review)return;
+    this._nameReviewedVisit=null;this.setState({nameReview:null,nameOpen:false,nameErr:false,nameMsg:''});
+  }
+  async confirmNameReview(ticket,review,op) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='hub'||this.state.nameReview!==review||!review||this._nameFlight)return;
+    if(!this.nameSelectionCurrent(ticket,this._nameReviewedVisit)){
+      this.setState({nameErr:true,nameMsg:'Current visit changed. Cancel this review and select it again.'});return;
+    }
+    const flight=this.nameStart(ticket);if(!flight)return;
+    try {
+      const result=await this.nameApi(ticket).submit(review,op);
+      if(!this.nameFlightCurrent(flight))return;
+      this._nameReviewedVisit=null;
+      this.finishNameOutcome(flight,result);
+    }catch(e){
+      if(!this.nameFlightCurrent(flight))return;
+      this._nameReviewedVisit=null;
+      this.nameEnd(flight,{nameReview:null,nameErr:true,nameMsg:'Place change not confirmed. Check retained requests. '+e.message});
+    }
+  }
+  finishNameOutcome(flight,result) {
+    const saved=result.status==='saved',conflict=result.status==='conflict';
+    const msg=saved?'Confirmed: '+result.labelled.length+' reviewed visit'+(result.labelled.length===1?'':'s')+' labelled. Current location refreshed separately.':
+      conflict?'Visit or place revision changed. Review the retained conflict before a new change.':
+      'Place change rejected: '+result.rejection_code+'. Review the retained outcome.';
+    this.nameEnd(flight,{nameReview:null,nameOpen:false,nameLabel:'',nameErr:!saved,nameMsg:msg});
+    if(saved&&this.accountCurrent(flight.ticket))this.loadVisits();
+  }
+  async retryNameRequest(ticket,entry) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='hub'||this.state.nameReview||this._nameFlight||entry.state!=='pending')return;
+    const flight=this.nameStart(ticket);if(!flight)return;
+    try{
+      const api=this.nameApi(ticket),current=api.list().find(e=>e.id===entry.id);
+      if(!current||!window.AkatsukiPlaceVisit.same(current,entry))throw Error('Retained request changed. Refresh recovery.');
+      const result=await api.retry(entry.id);
+      if(this.nameFlightCurrent(flight))this.finishNameOutcome(flight,result);
+    }catch(e){this.nameEnd(flight,{nameErr:true,nameMsg:'Request remains unconfirmed. '+e.message});}
+  }
+  acknowledgeNameRequest(ticket,entry) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='hub'||this._nameFlight||this.state.nameReview||entry.state==='pending')return;
+    try{
+      const api=this.nameApi(ticket),current=api.list().find(e=>e.id===entry.id);
+      if(!current||!window.AkatsukiPlaceVisit.same(current,entry))throw Error('Retained outcome changed. Refresh recovery.');
+      api.acknowledge(entry.id);
+      this.setState({nameErr:false,nameMsg:'Outcome acknowledged. Select a place again for a new review.'});
+    }catch(e){this.setState({nameErr:true,nameMsg:e.message});}
+    this.nameRecovery(ticket);
   }
   async sendLink() {
     const email = (this.state.authEmail || '').trim(); if (!this.sb || !email) return;
@@ -2476,10 +2617,14 @@ class Component extends DCLogic {
     this.onRegistryConnectivity=()=>this.registryConnectivityChanged();
     window.addEventListener('online',this.onRegistryConnectivity);
     window.addEventListener('offline',this.onRegistryConnectivity);
+    this.onNameStorage=()=>this.nameRecovery(this.accountTicket());
+    window.addEventListener('storage',this.onNameStorage);
     this.initLive();
   }
   componentWillUnmount() { window.removeEventListener('resize', this.onResize); document.removeEventListener('keydown', this.onKey);
     this._accountStopped=true;++this._accountEpoch;clearTimeout(this._accountQueued);clearTimeout(this._ft);
+    this._nameApi=null;this._nameFlight=null;this._nameReviewedVisit=null;
+    window.removeEventListener('storage',this.onNameStorage);
     this._authSubscription?.unsubscribe();
     if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
@@ -2908,24 +3053,50 @@ class Component extends DCLogic {
       locVisitsEmptyText: S.visitsErr ? 'Could not read visits: ' + S.visitsErr : S.visits ? 'No visits in the last 30 days.' : 'Loading…'
     };
     this._myNow = myNow;
+    const review=account?S.nameReview:null;
+    const nameDisabled=!!this._nameFlight||!!review||!!S.nameJournalErr;
+    const staleReview=!!review&&!this.nameSelectionCurrent(account,this._nameReviewedVisit);
+    const point=p=>!p||p.lat===null||p.lng===null?'Not pinned':String(p.lat)+', '+String(p.lng);
+    const reviewSnapshot=review?.snapshot;
     const nameVals = {
-      nameShow: !!S.session && !!myNow && (!myNow.place_id || !!S.nameOpen),
-      nameRenameShow: !!S.session && !!myNow && !!myNow.place_id && !S.nameOpen,
-      nameOpen: !!S.nameOpen, nameBusy: !!S.nameBusy,
-      nameTitle: !myNow ? '' : myNow.place_id ? `Rename this spot (now ${placeOf(myNow)})` : 'Name this spot',
-      nameSub: !myNow ? '' : `here since ${hm(myNow.since)} · ${String(myNow.device).startsWith('ot:') ? 'phone (OwnTracks)' : this.locH && myNow.device === this.locH.device ? 'this device' : 'another device'}`,
-      namePlaces: (account?(S.places||[]):[]).map(p => ({ label: p.label, cls: p.class, pick: () => this.placeHere(p.id,false,account),
+      nameShow: !!account && !!myNow && (!myNow.place_id || !!S.nameOpen),
+      nameRenameShow: !!account && !!myNow && !!myNow.place_id && !S.nameOpen,
+      nameOpen: !!S.nameOpen, nameBusy: !!S.nameBusy, nameDisabled,
+      nameTitle: !myNow ? '' : myNow.place_id ? 'Change this spot (now '+placeOf(myNow)+')' : 'Name this spot',
+      nameSub: !myNow ? '' : 'here since '+hm(myNow.since)+' · '+(String(myNow.device).startsWith('ot:')?'phone (OwnTracks)':this.locH&&myNow.device===this.locH.device?'this device':'another device'),
+      namePlaces: (account?(S.places||[]):[]).map(p => ({ label: p.label, cls: p.class+(p.retired_at?' · retired':''), pick: () => this.placeHere(p.id,false,account,myNow,p),
         border: myNow && p.id === myNow.place_id ? '#f97316' : 'var(--border-color)' })),
-      nameClasses: (S.placeClasses || ['home', 'office', 'transit', 'cafe', 'out']).map(v => ({ v })),
+      nameClasses: (account?(S.placeClasses||[]):[]).map(v => ({ v })),
       nameLabel: S.nameLabel || '', nameClass: S.nameClass || 'home',
-      setNameLabel:e=>{if(this.accountCurrent(account))this.setState({nameLabel:e.target.value});},
-      setNameClass:e=>{if(this.accountCurrent(account))this.setState({nameClass:e.target.value});},
-      nameKey: (e) => { if (e.key === 'Enter') this.placeHere(null,false,account); },
-      nameSave: () => this.placeHere(null,false,account),
-      nameCancel: () => this.setState({ nameOpen: false, nameMsg: '', nameFar: null }),
-      nameReopen: () => this.setState({ nameOpen: true, nameMsg: '' }),
-      nameHasMsg: !!S.nameMsg, nameMsg: S.nameMsg || '', nameMsgColor: S.nameErr ? '#ef4444' : '#22c55e',
-      nameCanMove: !!S.nameFar, nameMove: () => S.nameFar && this.placeHere(S.nameFar.placeId,true,account)
+      setNameLabel:e=>{if(!nameDisabled&&this.nameSelectionCurrent(account,myNow))this.setState({nameLabel:e.target.value});},
+      setNameClass:e=>{if(!nameDisabled&&this.nameSelectionCurrent(account,myNow))this.setState({nameClass:e.target.value});},
+      nameKey:e=>{if(e.key==='Enter'&&!nameDisabled)this.placeHere(null,false,account,myNow);},
+      nameSave:()=>{if(!nameDisabled)this.placeHere(null,false,account,myNow);},
+      nameCancel:()=>{if(!this._nameFlight&&this.nameSelectionCurrent(account,myNow)&&!this.state.nameReview)this.setState({nameOpen:false,nameLabel:'',nameMsg:''});},
+      nameReopen:()=>{if(!nameDisabled&&this.nameSelectionCurrent(account,myNow))this.setState({nameOpen:true,nameMsg:''});},
+      nameHasMsg: !!account&&!!S.nameMsg, nameMsg: S.nameMsg || '', nameMsgColor: S.nameErr ? '#ef4444' : '#22c55e',
+      nameReviewShow:!!review,nameReviewStale:staleReview,nameReviewDisabled:staleReview||!!this._nameFlight,
+      nameReviewTitle:reviewSnapshot?(review.draft?'New place: '+review.draft.label:'Place: '+reviewSnapshot.place.label+(reviewSnapshot.place.retired_at?' (retired)':'')):'',
+      nameReviewID:reviewSnapshot?.target?.place_id||'',
+      nameReviewOld:point(reviewSnapshot?.place),nameReviewNew:point(reviewSnapshot?.visit),
+      nameReviewRadius:reviewSnapshot?.place?.radius_m??100,
+      nameReviewCount:reviewSnapshot?.affected?.length||0,
+      nameReviewDetails:reviewSnapshot?JSON.stringify(reviewSnapshot,null,2):'',
+      nameReviewVisits:(reviewSnapshot?.affected||[]).map(v=>({identity:v.device+' · '+v.since,detail:(v.place_id||'Unassigned')+' · '+point(v)+' · '+(v.until?'ended '+v.until:'open, last seen '+v.last_seen_at)})),
+      nameReviewOptions:(review?.options||[]).map(o=>({label:o.label,run:()=>this.confirmNameReview(account,review,o.op)})),
+      nameReviewCancel:()=>this.cancelNameReview(account,review),
+      nameRecoveryShow:!!account&&(!!S.nameJournalErr||!!S.namePending?.length),
+      nameJournalError:!!S.nameJournalErr,nameJournalMessage:S.nameJournalErr||'',
+      nameRecoveryDisabled:!!this._nameFlight||!!review,
+      nameRefreshRecovery:()=>{if(this.accountCurrent(account))this.nameRecovery(account);},
+      nameRequests:(account?(S.namePending||[]):[]).map(e=>({
+        title:e.params.p_target.place_id+' · '+e.params.p_change.op,
+        status:e.state==='pending'?'Awaiting exact confirmation':e.state==='conflict'?'Revision conflict — review required':'Rejected — '+e.response.rejection_code,
+        identity:e.params.p_target.device+' · '+e.params.p_target.since,
+        details:JSON.stringify({review:e.review,request:e.params},null,2),
+        hasOutcome:e.state!=='pending',outcome:e.state==='pending'?'':JSON.stringify(e.response,null,2),
+        pending:e.state==='pending',retry:()=>this.retryNameRequest(account,e),ack:()=>this.acknowledgeNameRequest(account,e)
+      }))
     };
 
     return {
