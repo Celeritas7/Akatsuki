@@ -133,3 +133,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -v "pilot_spec=$(cat tests/fixtures/t2-solitro-stations.json)" -f tests/contract-registry-t2.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-sec2.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-sec2-f1.sql
+      - name: Verify B6B read-only preflight on disposable databases
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: bash tests/contract-registry-b6b-preflight.sh
