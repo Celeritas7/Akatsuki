@@ -36,6 +36,7 @@ declare
   observed timestamptz:=date_trunc('milliseconds',clock_timestamp())-interval '2 days';
   snapshot jsonb;
   projection jsonb;
+  health_before jsonb;
   digest text;
 begin
   if exists(select 1 from public.akatsuki_contract_activity)
@@ -57,7 +58,18 @@ begin
     to_char((observed+interval '1 minute') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'outcome','success','error_code',null));
   perform public.akatsuki_contract_health_report(1,report||jsonb_build_object('observed_at',
     to_char((observed+interval '2 minutes') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'outcome','unavailable','error_code',null));
+  select jsonb_agg(to_jsonb(e) order by e.event_at,e.event_key) into health_before from public.akatsuki_contract_activity e where category='health';
   perform public.akatsuki_contract_dependency_change('save',0,dep||'{"active":false,"min_version":"1.5.0"}');
+  begin
+    perform public.akatsuki_contract_health_report(2,report||jsonb_build_object('observed_at',
+      to_char((observed+interval '3 minutes') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+    raise exception 'Inactive dependency accepted a new observation';
+  exception when object_not_in_prerequisite_state then null; end;
+  if health_before is distinct from (select jsonb_agg(to_jsonb(e) order by e.event_at,e.event_key) from public.akatsuki_contract_activity e where category='health')
+    or not exists(select 1 from public.akatsuki_contract_health where version='1.0.0' and revision=2 and outcome='unavailable'
+      and last_attempt_at=observed+interval '1 minute' and last_success_at=observed+interval '1 minute')
+  then raise exception 'Dependency deactivation rewrote prior health evidence'; end if;
+  raise notice 'PASS Review 3 dependency deactivation rejects further reporting and preserves the exact projected health journal and current attempt/success timestamps';
   perform public.akatsuki_contract_version_change_text('deprecate','history-service','history-contract','1.0.0',2,null);
   if (select count(*) from public.akatsuki_contract_activity)<>12
     or (select count(distinct event_key) from public.akatsuki_contract_activity)<>12

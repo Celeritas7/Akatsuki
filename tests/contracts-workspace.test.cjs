@@ -749,3 +749,23 @@ test('A3C activity reads ignore superseded filters, old account sessions and off
   clearTimeout(c._contractsQueued);pending[3].resolve({status:'ready',events:[activityVersion()],total:1});await old;
   assert.equal(c.state.activityEvents.length,0);assert.equal(c.state.activityTotal,0);assert.equal(c.state.activityService,'');
 });
+
+test('Review 3: compatibility verdict and impact stay correct at the supported 250 by 250 directory boundary',()=>{
+  // Instrument parsing without prescribing the current inefficient strategy.
+  // A later bounded-render correction may reduce the observed work.
+  let parses=0;
+  const module={exports:{}},json={parse(value){parses++;return JSON.parse(value)},stringify:JSON.stringify};
+  new vm.Script(fs.readFileSync('js/akatsuki-contracts-view.js','utf8')).runInNewContext({module,JSON:json});
+  const instrumented=module.exports;
+  const deps=Array.from({length:250},(_,i)=>depRow({app_key:'app-'+i,max_version:'3.0.0'}));
+  const directory=deps.map(d=>app(d.app_key));
+  const versions=Array.from({length:250},(_,i)=>candidate('1.'+i+'.0'));
+  const assessments=instrumented.dependencyRows(deps,versions,true,directory,service('one'));
+  assert.equal(assessments.length,250);
+  assert(assessments.every(row=>row.status==='compatible'&&row.candidate==='1.249.0'));
+  const parseCount=parses,detailCount=assessments.reduce((sum,row)=>sum+row.checks.length,0);
+  console.log('REVIEW 3 dependency directory boundary: '+parseCount+' specification parses and '+detailCount+' per-row version check entries in one presentation pass');
+  const impact=instrumented.dependencyImpact(deps,versions,'lex@1.249.0',true,directory,service('one'));
+  assert.equal(impact.length,250);assert(impact.every(row=>row.status==='compatible'));
+  assert.equal(instrumented.dependencyRows(deps,versions,false,directory,service('one')).filter(row=>row.status==='unknown').length,250);
+});
