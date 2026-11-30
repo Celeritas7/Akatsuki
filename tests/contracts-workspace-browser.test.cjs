@@ -987,6 +987,47 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.deepEqual(await page.evaluate(()=>window.fixtureHealthRelated()),healthRelated);
     await fits('A3C activity 320');
     console.log('PASS A3C real runtime: four historical event types, UTC order, redaction, service/type/search filters, bounded slice, missing/incomplete data and read-only history');
+
+    // Review 3: change the live declaration after health reports exist. All
+    // three workspaces must distinguish current declaration state, prior
+    // observations and the immutable event history of the same dependency.
+    const review3HealthEvents=await page.evaluate(()=>window.fixtureActivityEvidence().filter(e=>e.category==='health'));
+    const review3PriorDepEvents=await page.evaluate(()=>window.fixtureActivityEvidence().filter(e=>e.category==='dependency'));
+    const review3Writes=await page.evaluate(()=>fixtureWrites.length);
+    await tabs.getByRole('button',{name:'Dependencies',exact:true}).click();
+    await depService.selectOption('new-service');
+    await wrongAuth.getByText('Compatibility: incompatible',{exact:true}).waitFor();
+    await wrongAuth.getByRole('button',{name:'Edit dependency'}).click();
+    await depForm.getByLabel('Dependency state').selectOption('no');
+    await saveDep.click();
+    await wrongAuth.getByText('Compatibility: inactive',{exact:true}).waitFor();
+    await tabs.getByRole('button',{name:'Integration health',exact:true}).click();
+    await healthService.selectOption('new-service');
+    await hOld.getByText('Health: inactive',{exact:true}).waitFor();
+    await hNew.getByText('Health: inactive',{exact:true}).waitFor();
+    assert.equal(await hOld.getByText(/^Last success:/).innerText(),successText);
+    assert.equal(await hOld.getByText(/^Last attempt:/).innerText(),attemptText);
+    await health.getByRole('button',{name:'Record observation',exact:true}).click();
+    assert.equal(await healthForm.getByRole('combobox').nth(0).locator('option[value="protected-app@compat-contract"]').count(),0);
+    assert.equal(await tabs.getByRole('button',{name:'Activity history',exact:true}).isDisabled(),true);
+    await healthForm.getByRole('button',{name:'Cancel observation'}).click();
+    await tabs.getByRole('button',{name:'Activity history',exact:true}).click();
+    await activityService.selectOption('new-service');
+    await activityType.selectOption('health');
+    await activity.getByText('Showing 4 of 4 loaded event(s); 4 total for the service/type filters.',{exact:true}).waitFor();
+    await activityArticles.filter({has:heading('Failed attempt reported')}).getByText('Health observation · failure · Revision 1',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixtureActivityEvidence().filter(e=>e.category==='health')),review3HealthEvents);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureHealthEvidence()),evidence);
+    await activityType.selectOption('dependency');
+    const review3Disabled=activityArticles.filter({hasText:'Dependency · inactive · Revision 1'}).filter({hasText:'protected-app → new-service · compat-contract'});
+    await review3Disabled.waitFor();
+    const review3AfterDepEvents=await page.evaluate(()=>window.fixtureActivityEvidence().filter(e=>e.category==='dependency'));
+    assert.equal(review3AfterDepEvents.length,review3PriorDepEvents.length+1);
+    assert.deepEqual(review3AfterDepEvents.filter(e=>e.event_key!=='dependency:protected-app:new-service:compat-contract:1'),review3PriorDepEvents);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureRegistryMetadata()),healthMetadata);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),review3Writes+1);
+    await fits('Review 3 integration management 320');
+    console.log('PASS Review 3 combined integration: disable dependency, preserve observations and attempt/success clocks, retain historical activity, prevent inactive reporting and block timeline navigation while editing');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
