@@ -151,7 +151,7 @@ begin
       tbl:='akatsuki_contract_'||suffix;
       execute format('select count(*),count(*) filter (where user_id is distinct from auth.uid()) from public.%I',tbl)
         into n,foreign_n;
-      if n<>case suffix when 'version_events' then 3 when 'request_events' then 3 when 'activity' then 8 else 1 end
+      if n<>(case suffix when 'version_events' then 3 when 'request_events' then 3 when 'activity' then 8 else 1 end)
         or foreign_n<>0 then
         raise exception 'SEC2 incorrect scoped rows on %: count %, foreign %',tbl,n,foreign_n;
       end if;
