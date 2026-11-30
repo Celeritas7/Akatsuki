@@ -97,7 +97,7 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
   const refresh=()=>desktop.evaluate(()=>window.dispatchEvent(new Event('focus')));
   const setClock=async()=>{await Promise.all([desktop.clock.setFixedTime(fixture.now),mobile.clock.setFixedTime(fixture.now)]);};
   const saves=()=>fixture.calls.filter(c=>c.name===rpcSave);
-  const writes=()=>fixture.calls.filter(c=>[rpcSave,rpcDone,'akatsuki_broadcast_snooze_default'].includes(c.name));
+  const writes=()=>fixture.calls.filter(c=>c.name&&![rpcFeed,'akatsuki_broadcast_shown'].includes(c.name));
   const openMobile=async()=>{await mobile.getByRole('button',{name:'Open product reminder',exact:true}).click();};
   const fit=async p=>{
     assert(await sheet(p).locator('.box').evaluate(e=>e.scrollWidth<=e.clientWidth+2),'Reminder editor fits viewport');
@@ -222,7 +222,7 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
       throw Error('Account-switch observation: '+JSON.stringify({observed,errors,calls:calls.slice(-35),occurrences:fixture.occurrences,now:fixture.now}),{cause:error});
     }
     assert.equal(await sheet(desktop).count(),0);
-    await desktop.evaluate(()=>window.fixtureOldSave.click());
+    assert.equal(await desktop.evaluate(()=>{const n=window.fixtureAttempts.length;window.fixtureOldSave.click();return window.fixtureAttempts.length-n;}),0,'old Save must not dispatch any RPC');
     assert.equal(writes().length,beforeSwitch,'detached previous-account Save is inert');
     oldFeed.release.resolve();
     await desktop.waitForFunction(()=>window.fixtureResponses.some(r=>r.tag==='old-a-feed'));
@@ -245,13 +245,14 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     await alarm(desktop).getByRole('button',{name:'Done',exact:true}).evaluate(el=>{window.fixtureOldDone=el;});
     assert.equal(await desktop.evaluate(()=>window.fixtureSwitch(null)),1,'deliver sign-out Auth callback');
     await alarm(desktop).waitFor({state:'detached'});await panel(desktop).waitFor({state:'detached'});
-    await summary.getByText('Sign in to view your reminders.',{exact:true}).waitFor();
+    await desktop.getByRole('button',{name:'Continue with Google',exact:true}).waitFor();
+    await summary.waitFor({state:'detached'});
     assert.notEqual(await desktop.evaluate(()=>document.body.style.overflow),'hidden');
     const signedOutWrites=writes().length;
-    await desktop.evaluate(()=>window.fixtureOldDone.click());
+    assert.equal(await desktop.evaluate(()=>{const n=window.fixtureAttempts.length;window.fixtureOldDone.click();return window.fixtureAttempts.length-n;}),0,'old Done must not dispatch any RPC');
     assert.equal(writes().length,signedOutWrites);
-    assert.equal(await summary.getByText('Owner A private reminder',{exact:true}).count(),0);
-    assert.equal(await summary.getByText('Owner B private reminder',{exact:true}).count(),0);
+    assert.equal(await desktop.getByText('Owner A private reminder',{exact:true}).count(),0);
+    assert.equal(await desktop.getByText('Owner B private reminder',{exact:true}).count(),0);
     assert.equal((await Tasks(fixture.client(A,'check'),'chatak').get('product:t4-product')).last_result,'done');
     assert.equal(await Tasks(fixture.client(B,'check'),'chatak').get('product:t4-product'),null);
     assert.deepEqual(errors,[]);
