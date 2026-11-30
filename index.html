@@ -690,6 +690,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsManageTab }}" onClick="{{ showContractManage }}" disabled="{{ registryEditorLocked }}">Manage versions</button>
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}" disabled="{{ registryEditorLocked }}">Access requests</button>
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsDependenciesTab }}" onClick="{{ showContractDependencies }}" disabled="{{ registryEditorLocked }}">Dependencies</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsHealthTab }}" onClick="{{ showContractHealth }}" disabled="{{ registryEditorLocked }}">Integration health</button>
         </nav>
         <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
         <sc-if value="{{ registryActionHasNotice }}">
@@ -863,6 +864,48 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
               </sc-if>
             </section>
           </sc-if>
+          <sc-if value="{{ contractsHealthTab }}">
+            <section aria-label="Integration health workspace" style="display:flex;flex-direction:column;gap:12px">
+              <h2 style="margin:0;font-size:1.05rem">Integration health</h2>
+              <p class="aka-contract-note" style="margin:0">Actual observations reported by the signed-in registry owner, not automatic probes or verified service access. No report means Unknown. Reports become Stale after 24 hours from observation time (device clock); refreshing the page does not renew an observation.</p>
+              <label><span class="aka-contract-note">Health service</span><select class="aka-contract-field" value="{{ healthService }}" onChange="{{ changeHealthService }}" disabled="{{ registryEditorLocked }}"><option value="">Choose a registered service</option><sc-for list="{{ contractServiceOptions }}" as="service"><option value="{{ service.service_key }}">{{ service.name }} · {{ service.service_key }}</option></sc-for></select></label>
+              <button type="button" class="aka-action" onClick="{{ refreshContractHealth }}" disabled="{{ healthRefreshDisabled }}">Refresh observations</button>
+              <div role="status" aria-live="polite" class="aka-contract-note">{{ healthStatusText }}</div>
+              <sc-if value="{{ healthHasMessage }}"><p role="status" class="aka-contract-note" style="margin:0;color:{{ healthMessageColor }}">{{ healthMessage }}</p></sc-if>
+              <sc-if value="{{ contractHealthReady }}">
+                <button type="button" class="aka-action primary" onClick="{{ openHealthEditor }}" disabled="{{ healthCreateDisabled }}">Record observation</button>
+                <sc-if value="{{ healthEditorOpen }}">
+                  <section aria-label="Health observation editor" class="aka-contract-card" style="display:flex;flex-direction:column;gap:12px">
+                    <h3>Report an observed result</h3>
+                    <p class="aka-contract-note" style="margin:0">Only report what you actually observed. Use Unavailable when you have no attempt evidence. This does not contact the service. Do not enter credentials, private data or raw errors.</p>
+                    <label><span class="aka-contract-note">Dependent application and contract</span><select class="aka-contract-field" value="{{ healthEditor.dependency }}" onChange="{{ editHealthDependency }}" disabled="{{ healthBusy }}"><option value="">Choose an active dependency</option><sc-for list="{{ healthDepOptions }}" as="d"><option value="{{ d.target }}">{{ d.label }}</option></sc-for></select></label>
+                    <label><span class="aka-contract-note">Observed contract version</span><select class="aka-contract-field" value="{{ healthEditor.version }}" onChange="{{ editHealthVersion }}" disabled="{{ healthVersionDisabled }}"><option value="">Choose exact version</option><sc-for list="{{ healthVersionOptions }}" as="v"><option value="{{ v.version }}">v{{ v.version }} · {{ v.lifecycle }}</option></sc-for></select></label>
+                    <label><span class="aka-contract-note">Observed result</span><select class="aka-contract-field" value="{{ healthEditor.outcome }}" onChange="{{ editHealthOutcome }}" disabled="{{ healthBusy }}"><option value="">Choose observed result</option><option value="success">Successful attempt</option><option value="failure">Failed attempt</option><option value="unavailable">Observation unavailable</option></select></label>
+                    <label><span class="aka-contract-note">Sync mode</span><select class="aka-contract-field" value="{{ healthEditor.sync_mode }}" onChange="{{ editHealthMode }}" disabled="{{ healthBusy }}"><option value="unknown">Unknown</option><option value="online">Online</option><option value="offline">Offline</option></select></label>
+                    <sc-if value="{{ healthFailedOutcome }}"><label><span class="aka-contract-note">Error category</span><select class="aka-contract-field" value="{{ healthEditor.error_code }}" onChange="{{ editHealthError }}" disabled="{{ healthBusy }}"><option value="">Choose category</option><option value="network">Network</option><option value="authentication">Authentication</option><option value="permission">Permission</option><option value="timeout">Timeout</option><option value="service">Service</option><option value="invalid-response">Invalid response</option><option value="other">Other</option></select></label></sc-if>
+                    <sc-if value="{{ healthCursorVisible }}"><label><span class="aka-contract-note">Cursor age in seconds (optional)</span><input class="aka-contract-field" value="{{ healthEditor.cursor_age_seconds }}" onChange="{{ editHealthCursor }}" disabled="{{ healthBusy }}" inputmode="numeric" placeholder="Unknown if blank"></label></sc-if>
+                    <label><span class="aka-contract-note">Observation time (UTC)</span><input class="aka-contract-field" value="{{ healthEditor.observed_at }}" onChange="{{ editHealthTime }}" disabled="{{ healthBusy }}" placeholder="2026-11-30T10:00:00.000Z"><small class="aka-contract-note">ISO UTC with milliseconds, not in the future.</small></label>
+                    <button type="button" class="aka-action" onClick="{{ healthNow }}" disabled="{{ healthBusy }}">Use current UTC time</button>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px">
+                      <button type="button" class="aka-action primary" onClick="{{ submitHealth }}" disabled="{{ registrySubmitBlocked }}">Save observation</button>
+                      <button type="button" class="aka-action" onClick="{{ cancelHealth }}" disabled="{{ healthBusy }}">Cancel observation</button>
+                    </div>
+                  </section>
+                </sc-if>
+                <sc-for list="{{ healthCards }}" as="row">
+                  <article class="aka-contract-card">
+                    <h3>{{ row.appLabel }} → {{ row.contract_key }}</h3>
+                    <p>{{ row.app_key }} · {{ row.versionLabel }}</p>
+                    <p style="font-weight:600">Health: {{ row.status }}</p>
+                    <p>{{ row.reason }}</p>
+                    <p>Last attempt: {{ row.attemptLabel }}</p>
+                    <p>Last success: {{ row.successLabel }}</p>
+                    <details><summary>Observation evidence</summary><p>Last reported result: {{ row.outcomeLabel }}</p><p>Observed: {{ row.observedLabel }}</p><p>Received: {{ row.receivedLabel }}</p><p>Reporter: {{ row.reporterLabel }}</p><p>Sync mode: {{ row.modeLabel }}</p><p>Cursor age: {{ row.cursorLabel }}</p><p>Error: {{ row.errorLabel }}</p></details>
+                  </article>
+                </sc-for>
+              </sc-if>
+            </section>
+          </sc-if>
           <sc-if value="{{ contractsDependenciesTab }}">
             <section aria-label="Dependency workspace" style="display:flex;flex-direction:column;gap:12px">
               <h2 style="margin:0;font-size:1.05rem">Dependencies and compatibility</h2>
@@ -1023,10 +1066,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <h2 style="font-size:1rem;margin:0">Planned functionality</h2>
           <p class="aka-contract-note" style="margin:0">Not implemented yet. No actions or status counts are shown for these features.</p>
           <div class="aka-contract-grid">
-            <article class="aka-contract-card"><h3>Integration health</h3><p>A3B · Reported status and freshness</p></article>
             <article class="aka-contract-card"><h3>Activity history</h3><p>A3C · Registry activity and changes</p></article>
           </div>
-          <p class="aka-contract-note">Registration, contract lifecycle, access requests and dependency declarations are separate from these planned features.</p>
+          <p class="aka-contract-note">Registration, contract lifecycle, access requests, dependency declarations and health observations are separate from planned activity history.</p>
         </section>
       </section>
     </sc-if>
@@ -1576,7 +1618,7 @@ class Component extends DCLogic {
     const next={view,compose:false};
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
     if(this.state.view==='contracts' && view!=='contracts') {
-      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
+      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
       this.resetRegistryCoordination();
       Object.assign(next,this.emptyContracts('idle'));
     }
@@ -1591,6 +1633,8 @@ class Component extends DCLogic {
   _contractsStopped = false;
   _registryDeferredRefresh = false;
   _registryReconcile = null;
+  _healthEpoch = 0;
+  _healthPending = null;
   _dependencyEpoch = 0;
   _dependencyPending = null;
   _accessEpoch = 0;
@@ -1602,13 +1646,14 @@ class Component extends DCLogic {
   _registrationEpoch = 0;
   _registrationPending = null;
   registryPending() {
-    return !!(this._registrationPending||this._managePending||this._accessPending||this._dependencyPending);
+    return !!(this._registrationPending||this._managePending||this._accessPending||this._dependencyPending||this._healthPending);
   }
   registryEditor() {
     if(this.state.registrationDraft)return 'registration';
     if(this.state.managedEditor)return 'version';
     if(this.state.accessEditor)return 'request';
     if(this.state.dependencyEditor)return 'dependency';
+    if(this.state.healthEditor)return 'health';
     return null;
   }
   registryMayNavigate() {
@@ -1639,6 +1684,7 @@ class Component extends DCLogic {
     if(kind==='version')this.cancelVersion(ticket,this._manageEpoch);
     if(kind==='request')this.cancelAccess(ticket,this._accessEpoch);
     if(kind==='dependency')this.cancelDependency(ticket,this._dependencyEpoch);
+    if(kind==='health')this.cancelHealth(ticket,this._healthEpoch);
   }
   registryWriteFailed(kind,result) {
     if(result.reconcile===true){
@@ -1679,15 +1725,20 @@ class Component extends DCLogic {
       dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:''};
   }
   invalidateDependencies() {++this._dependencyEpoch;this._dependencyPending=null;}
+  emptyContractHealth() {
+    return {healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,
+      healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:''};
+  }
+  invalidateHealth() {++this._healthEpoch;this._healthPending=null;}
   emptyContracts(status='idle') {
-    return {...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
+    return {...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
       contractServiceKey:'',contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',
       contractsTab:'apps',contractsSearch:'',registrationDraft:null,registrationKind:null,registrationBusy:false,registrationMessage:'',registrationError:false};
   }
   resetContracts(session) {
     const owner=session?.user?.id||null;
     if(owner===this._contractsOwner) return;
-    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
+    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
     clearTimeout(this._contractsQueued); this.resetRegistryCoordination();
     this.setState(this.emptyContracts(owner?'idle':'signed-out'));
     if(owner && this.state.view==='contracts') this._contractsQueued=setTimeout(()=>this.loadContracts(),0);
@@ -1704,14 +1755,15 @@ class Component extends DCLogic {
     const priorService=this.state.contractsDataOwner===owner?this.state.contractServiceKey:(this.state.contractsStatus==='unavailable'?this.state.contractServiceKey:'');
     const priorManaged=this.state.contractsDataOwner===owner?this.state.managedService:(this.state.contractsStatus==='unavailable'?this.state.managedService:'');
     const priorDependency=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.dependencyService:'';
-    this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
-    const blank={...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
+    const priorHealth=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.healthService:'';
+    this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
+    const blank={...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
       contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',contractsMessage:''};
     if(!owner || !this.sb || owner!==this._contractsOwner) {
       this.setState({...blank,contractsStatus:'signed-out'}); return;
     }
     if(navigator.onLine===false || !window.AkatsukiContractRegistry || !window.AkatsukiContractsView) {
-      this.setState({...blank,managedService:priorManaged,dependencyService:priorDependency,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
+      this.setState({...blank,managedService:priorManaged,dependencyService:priorDependency,healthService:priorHealth,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
     }
     this.setState({...blank,contractsStatus:'loading'});
     let result;
@@ -1727,6 +1779,7 @@ class Component extends DCLogic {
         this.state.contractsTab==='manage' && result.services.some(s=>s.service_key===priorManaged))this.selectManagedService(priorManaged,this.accountTicket(),this._manageEpoch);
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && this.state.contractsTab==='requests')this.loadAccess(this.accountTicket(),this._accessEpoch);
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorDependency && this.state.contractsTab==='dependencies' && result.services.some(s=>s.service_key===priorDependency))this.selectDependencyService(priorDependency,this.accountTicket(),this._dependencyEpoch);
+      if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorHealth && this.state.contractsTab==='health' && result.services.some(s=>s.service_key===priorHealth))this.selectHealthService(priorHealth,this.accountTicket(),this._healthEpoch);
     });
   }
   registrationCurrent(ticket,epoch) {
@@ -1804,18 +1857,91 @@ class Component extends DCLogic {
     });
   }
   setContractTab(tab) {
-    if(!['apps','services','library','manage','requests','dependencies'].includes(tab) || !this.registryMayNavigate()) return;
+    if(!['apps','services','library','manage','requests','dependencies','health'].includes(tab) || !this.registryMayNavigate()) return;
     if(this.state.contractsTab!==tab) {
-      this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies();
+      this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
       const service=this.state.contractServiceKey;
       const refreshLibrary=tab==='library'&&!!service;
       if(refreshLibrary)++this._versionsRequest;
-      this.setState({...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),contractsTab:tab,contractsSearch:'',
+      this.setState({...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),contractsTab:tab,contractsSearch:'',
         ...(refreshLibrary?{contractVersions:[],contractVersionsStatus:'loading',contractVersionsMessage:''}:{})},()=>{
         if(refreshLibrary&&this.state.contractsTab==='library')this.selectContractService(service);
         if(tab==='requests'&&this.state.contractsTab==='requests')this.loadAccess(this.accountTicket(),this._accessEpoch);
       });
     }
+  }
+  healthCurrent(ticket,epoch) {
+    return this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner)&&this.state.contractsTab==='health'&&epoch===this._healthEpoch;
+  }
+  healthReady(ticket) {
+    return this.registrationReady(ticket)&&this.state.healthStatus==='ready'&&
+      this.state.contractServices.some(s=>s.service_key===this.state.healthService);
+  }
+  async selectHealthService(service,ticket,epoch,message='') {
+    if(!this.healthCurrent(ticket,epoch)||!this.registrationReady(ticket)||!this.registryMayNavigate())return;
+    const selected=this.state.contractServices.some(s=>s.service_key===service)?service:'';
+    this.invalidateHealth();const current=this._healthEpoch;
+    this.setState({...this.emptyContractHealth(),healthService:selected,healthStatus:selected?'loading':'idle',healthMessage:message});
+    if(!selected)return;
+    const view=window.AkatsukiContractsView;
+    let result;
+    try{
+      const client=this.registrationClient(this.state.session?.access_token);
+      result=await view.adapter(window.AkatsukiContractRegistry).health(client,selected,ticket.owner);
+    }catch(e){result={...view.healthFailure(e),dependencies:[],reports:[],versions:[]};}
+    if(!this.healthCurrent(ticket,current)||this.state.healthService!==selected||this.state.contractsDataOwner!==ticket.owner)return;
+    const ready=result.status==='ready';
+    this.setState({healthStatus:result.status,healthStatusMessage:result.message||'',
+      healthDependencies:ready?result.dependencies:[],healthReports:ready?result.reports:[],healthVersions:ready?result.versions:[]});
+  }
+  openHealthEditor(ticket,epoch) {
+    if(!this.healthCurrent(ticket,epoch)||!this.healthReady(ticket)||!this.registryMayNavigate())return;
+    const view=window.AkatsukiContractsView,service=this.state.contractServices.find(s=>s.service_key===this.state.healthService);
+    if(!this.state.healthDependencies.some(d=>view.healthEligible(d,this.state.contractApps.find(a=>a.app_key===d.app_key),service)&&
+      this.state.healthVersions.some(v=>v.contract_key===d.contract_key&&v.service_key===d.service_key)))return;
+    ++this._healthEpoch;
+    this.setState({healthEditor:view.healthEditor(service.service_key),healthMessage:'',healthError:false,registryActionNotice:''});
+  }
+  editHealth(field,value,ticket,epoch) {
+    if(!this.healthCurrent(ticket,epoch)||this.registryPending()||!this.state.healthEditor||
+      !['dependency','version','outcome','sync_mode','error_code','cursor_age_seconds','observed_at'].includes(field))return;
+    this.setState(s=>({healthEditor:{...s.healthEditor,[field]:value,...(field==='dependency'?{version:''}:{}),
+      ...(field==='outcome'&&value!=='failure'?{error_code:''}:{}),...(field==='outcome'&&value==='unavailable'?{cursor_age_seconds:''}:{})},
+      healthMessage:'',healthError:false}));
+  }
+  cancelHealth(ticket,epoch) {
+    if(!this.healthCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='health')return;
+    ++this._healthEpoch;
+    this.setState({healthEditor:null,healthMessage:'',healthError:false},()=>this.registryAfterCancel(ticket));
+  }
+  async submitHealth(ticket,epoch) {
+    if(!this.healthCurrent(ticket,epoch)||!this.healthReady(ticket)||!this.registryMaySubmit('health'))return;
+    const view=window.AkatsukiContractsView,service=this.state.healthService;
+    let change;
+    try{change=view.healthChange(this.state.healthEditor,this.state.healthDependencies,this.state.healthVersions,
+      this.state.healthReports,this.state.contractApps,this.state.contractServices.find(s=>s.service_key===service));}
+    catch(e){this.setState({healthMessage:e.message,healthError:true});return;}
+    const pending={};this._healthPending=pending;
+    this.setState({healthBusy:true,healthMessage:'Saving owner observation…',healthError:false});
+    let result;
+    try {
+      const client=this.registrationClient(this.state.session?.access_token);
+      if(!this.healthCurrent(ticket,epoch))return;
+      result=await view.adapter(window.AkatsukiContractRegistry).reportHealth(client,change,ticket.owner);
+    }catch(e){result=view.healthFailure(e);}
+    if(this._healthPending!==pending||!this.healthCurrent(ticket,epoch)||this.state.healthService!==service)return;
+    this._healthPending=null;
+    if(result.status!=='ready'){
+      this.registryWriteFailed('health',result);
+      this.setState({healthBusy:false,healthMessage:result.message,healthError:true});return;
+    }
+    const completed=++this._healthEpoch;
+    await new Promise(resolve=>this.setState({healthEditor:null,healthBusy:false,healthMessage:result.message,healthError:false,
+      registryActionNotice:(this._registryDeferredRefresh||navigator.onLine===false)?result.message:'',
+      healthDependencies:[],healthReports:[],healthVersions:[],healthStatus:'loading'},resolve));
+    if(!this.healthCurrent(ticket,completed))return;
+    if(this._registryDeferredRefresh||navigator.onLine===false)await this.loadContracts();
+    else await this.selectHealthService(service,ticket,completed,result.message);
   }
   dependencyCurrent(ticket,epoch) {
     return this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner)&&this.state.contractsTab==='dependencies'&&epoch===this._dependencyEpoch;
@@ -2132,8 +2258,8 @@ class Component extends DCLogic {
     const registered=this.state.contractServices.some(s=>s.service_key===serviceKey);
     const next={contractServiceKey:registered?serviceKey:'',contractVersions:[],contractVersionsStatus:registered?'loading':'idle',contractVersionsMessage:''};
     if(this.state.contractsTab!=='library') {
-      this.invalidateManagement();this.invalidateAccess();this.invalidateDependencies();
-      Object.assign(next,this.emptyManagement(),this.emptyAccess(),this.emptyDependencies(),{contractsTab:'library',contractsSearch:''});
+      this.invalidateManagement();this.invalidateAccess();this.invalidateDependencies();this.invalidateHealth();
+      Object.assign(next,this.emptyManagement(),this.emptyAccess(),this.emptyDependencies(),this.emptyContractHealth(),{contractsTab:'library',contractsSearch:''});
     }
     this.setState(next);
     if(!registered) return;
@@ -2248,6 +2374,7 @@ class Component extends DCLogic {
     managedService:'',managedRows:[],managedStatus:'idle',managedStatusMessage:'',managedEditor:null,managedBusy:false,managedMessage:'',managedError:false,
     accessRows:[],accessStatus:'idle',accessStatusMessage:'',accessEditor:null,accessBusy:false,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',
     dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
+    healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -2286,6 +2413,7 @@ class Component extends DCLogic {
     window.addEventListener('online',this.onTodayRefresh);
     window.addEventListener('offline',this.onTodayRefresh);
     this._todayTimer=setInterval(this.onTodayRefresh,60000);
+    this._contractHealthTimer=setInterval(()=>{if(!this._contractsStopped&&this.state.view==='contracts'&&this.state.contractsTab==='health'&&!this.registryEditor())this.forceUpdate();},60000);
     this._contractsStopped=false;
     this.onRegistryConnectivity=()=>this.registryConnectivityChanged();
     window.addEventListener('online',this.onRegistryConnectivity);
@@ -2298,8 +2426,8 @@ class Component extends DCLogic {
     if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
-    this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);
-    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
+    this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);clearInterval(this._contractHealthTimer);
+    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
@@ -2572,6 +2700,15 @@ class Component extends DCLogic {
       approve:()=>this.openAccess('approve',row,accessTicket,accessEpoch),
       reject:()=>this.openAccess('reject',row,accessTicket,accessEpoch)
     })):[];
+    const healthTicket=this.accountTicket(),healthEpoch=this._healthEpoch;
+    const healthService=registryReady?S.contractServices.find(s=>s.service_key===S.healthService):null;
+    const contractHealthReady=registryReady&&S.contractsTab==='health'&&S.healthStatus==='ready'&&!!healthService;
+    const healthEdit=S.healthEditor||{};
+    const healthDepOptions=contractHealthReady?S.healthDependencies.filter(d=>registryView.healthEligible(d,S.contractApps.find(a=>a.app_key===d.app_key),healthService)&&S.healthVersions.some(v=>v.service_key===d.service_key&&v.contract_key===d.contract_key)).map(d=>({...d,target:registryView.healthDependencyKey(d),label:(S.contractApps.find(a=>a.app_key===d.app_key)?.name||d.app_key)+' · '+d.contract_key})):[];
+    const healthSelected=healthDepOptions.find(d=>d.target===healthEdit.dependency);
+    const healthVersionOptions=healthSelected?S.healthVersions.filter(v=>v.service_key===healthSelected.service_key&&v.contract_key===healthSelected.contract_key):[];
+    const healthCards=contractHealthReady?registryView.healthRows(S.healthDependencies,S.healthReports,S.healthVersions,S.contractApps,healthService,registryQuery):[];
+    const editHealth=field=>e=>this.editHealth(field,e.target.value,healthTicket,healthEpoch);
     const depTicket=this.accountTicket(),depEpoch=this._dependencyEpoch;
     const depService=registryReady?S.contractServices.find(s=>s.service_key===S.dependencyService):null;
     const depReady=registryReady&&S.contractsTab==='dependencies'&&S.dependencyStatus==='ready'&&!!depService;
@@ -2800,6 +2937,23 @@ class Component extends DCLogic {
       editAccessPurpose:e=>this.editAccess('purpose',e.target.value,accessTicket,accessEpoch),
       editAccessNote:e=>this.editAccess('note',e.target.value,accessTicket,accessEpoch),
       cancelAccess:()=>this.cancelAccess(accessTicket,accessEpoch),submitAccess:()=>this.submitAccess(accessTicket,accessEpoch),
+      contractsHealthTab:S.contractsTab==='health',showContractHealth:()=>this.setContractTab('health'),
+      contractHealthReady,healthCards,healthService:registryReady?S.healthService:'',healthEditor:healthEdit,healthEditorOpen:!!S.healthEditor,
+      healthBusy:S.healthBusy,healthDepOptions,healthVersionOptions,healthVersionDisabled:S.healthBusy||!healthVersionOptions.length,
+      healthFailedOutcome:healthEdit.outcome==='failure',healthCursorVisible:['success','failure'].includes(healthEdit.outcome),
+      healthHasMessage:!!S.healthMessage,healthMessage:S.healthMessage,healthMessageColor:S.healthError?'#fca5a5':'var(--text-secondary)',
+      healthStatusText:!S.healthService?'Choose a registered service.':S.healthStatus==='loading'?'Loading owner observations and target evidence…':
+        contractHealthReady?(S.healthDependencies.length?healthCards.length+' matching observation/dependency row(s).':'No dependencies declared for this service.')+
+          (!healthDepOptions.length?' No active dependency with a published/deprecated version to report.':''):(S.healthStatusMessage||'Health information unavailable. Refresh observations.'),
+      healthRefreshDisabled:!S.healthService||registryEditorLocked||S.healthStatus==='loading',
+      healthCreateDisabled:!contractHealthReady||registryEditorLocked||!healthDepOptions.length,
+      changeHealthService:e=>this.selectHealthService(e.target.value,healthTicket,healthEpoch),
+      refreshContractHealth:()=>this.selectHealthService(S.healthService,healthTicket,healthEpoch),
+      openHealthEditor:()=>this.openHealthEditor(healthTicket,healthEpoch),
+      editHealthDependency:editHealth('dependency'),editHealthVersion:editHealth('version'),editHealthOutcome:editHealth('outcome'),
+      editHealthMode:editHealth('sync_mode'),editHealthError:editHealth('error_code'),editHealthCursor:editHealth('cursor_age_seconds'),
+      editHealthTime:editHealth('observed_at'),healthNow:()=>this.editHealth('observed_at',new Date().toISOString(),healthTicket,healthEpoch),
+      submitHealth:()=>this.submitHealth(healthTicket,healthEpoch),cancelHealth:()=>this.cancelHealth(healthTicket,healthEpoch),
       contractsDependenciesTab:S.contractsTab==='dependencies',showContractDependencies:()=>this.setContractTab('dependencies'),
       depReady,depRows,depService:registryReady?S.dependencyService:'',depEditor:depEdit,depEditorOpen:!!S.dependencyEditor,
       depEditorTitle:depEdit.action==='create'?'New dependency declaration':'Edit dependency declaration',
@@ -2849,7 +3003,7 @@ class Component extends DCLogic {
       editVersionSpec:e=>this.editVersion('spec',e.target.value,manageTicket,manageEpoch),
       cancelVersion:()=>this.cancelVersion(manageTicket,manageEpoch),submitVersion:()=>this.submitVersion(manageTicket,manageEpoch),
       contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value}),clearContractsSearch:()=>this.setState({contractsSearch:''}),
-      contractsSearchLabel:S.contractsTab==='dependencies'?'Search application, contract or authentication mode':S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
+      contractsSearchLabel:S.contractsTab==='health'?'Search application, contract, version or health status':S.contractsTab==='dependencies'?'Search application, contract or authentication mode':S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
       contractsStatusText:registryReady?'Registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
         !S.session?'Sign in to read your registry. No example records are substituted.':
         navigator.onLine===false?'Registry unavailable while offline. Connect and refresh.':
