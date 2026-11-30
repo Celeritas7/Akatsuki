@@ -358,6 +358,76 @@
     return find(rows,query,['app_key','service_key','contract_key','version','status','outcomeLabel']);
   }
 
+  const activityCategories=['version','request','dependency','health'];
+  const activityCategoryLabels={version:'Contract version',request:'Access request',dependency:'Dependency',health:'Health observation'};
+  // UTC text includes PostgreSQL's six fractional digits. Preserve those
+  // digits for both event ordering and the displayed time (no JS rounding).
+  const activityTimestamp=value=>typeof value==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/.test(value)&&
+    Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,23)===value.slice(0,23);
+  function validActivityEvent(row,owner,service,category) {
+    if(!row||row.user_id!==owner||row.actor_id!==owner||!activityCategories.includes(row.category)||
+      (service&&row.service_key!==service)||(category&&row.category!==category)||
+      ![row.service_key,row.contract_key].every(x=>typeof x==='string'&&versionKey.test(x))||
+      !Number.isInteger(row.revision)||row.revision<0||row.revision>2147483647||!activityTimestamp(row.occurred_at_utc))return false;
+    const kind=row.category,app=row.app_key,ver=row.version,rev=row.revision;
+    const appOk=typeof app==='string'&&versionKey.test(app),versionOk=typeof ver==='string'&&versionNumber.test(ver);
+    const noHealth=row.observed_at_utc===null&&row.sync_mode===null&&row.error_code===null;
+    const noRange=row.min_version===null&&row.max_version===null;
+    const noDigest=row.specification_sha256===null;
+    if(kind==='version'){
+      const lifecycle={create:'draft',save:'draft',review:'draft',publish:'published',deprecate:'deprecated'};
+      return app===null&&versionOk&&row.request_id===null&&noRange&&noHealth&&
+        typeof row.specification_sha256==='string'&&/^[0-9a-f]{64}$/.test(row.specification_sha256)&&
+        Object.hasOwn(lifecycle,row.action)&&row.result===lifecycle[row.action]&&(row.action==='create'?rev===0:rev>0)&&
+        row.event_key===['version',row.service_key,row.contract_key,ver,rev].join(':');
+    }
+    if(kind==='request'){
+      const actions={submit:['requested',0],review:['reviewed',1],approve:['approved',2],reject:['rejected',2]};
+      const expected=Object.hasOwn(actions,row.action)?actions[row.action]:null;
+      return appOk&&versionOk&&typeof row.request_id==='string'&&requestUuid.test(row.request_id)&&noRange&&noHealth&&noDigest&&
+        !!expected&&row.result===expected[0]&&rev===expected[1]&&row.event_key===['request',row.request_id,rev].join(':');
+    }
+    if(kind==='dependency'){
+      return appOk&&ver===null&&row.request_id===null&&noDigest&&noHealth&&
+        ['create','save'].includes(row.action)&&(row.action==='create'?rev===0&&row.result==='active':rev>0)&&
+        ['active','inactive'].includes(row.result)&&typeof row.min_version==='string'&&typeof row.max_version==='string'&&
+        versionNumber.test(row.min_version)&&versionNumber.test(row.max_version)&&compareVersions(row.min_version,row.max_version)<0&&
+        row.event_key===['dependency',app,row.service_key,row.contract_key,rev].join(':');
+    }
+    return appOk&&versionOk&&row.request_id===null&&noDigest&&noRange&&row.action==='report'&&
+      healthOutcomes.includes(row.result)&&activityTimestamp(row.observed_at_utc)&&row.observed_at_utc<=row.occurred_at_utc&&
+      healthModes.includes(row.sync_mode)&&(row.result==='failure'?healthErrors.includes(row.error_code):row.error_code===null)&&
+      row.event_key===['health',app,row.service_key,row.contract_key,ver,rev].join(':');
+  }
+  function activityFailure(error) {
+    const code=String(error?.code||'');
+    if(['PGRST204','PGRST205','42P01','42703'].includes(code))return {status:'unavailable',message:'Activity history is not deployed in this database yet.'};
+    if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))return {status:'error',message:'Activity history access denied for this account.'};
+    if(code==='AK_INCOMPLETE')return {status:'error',message:'Activity history response was incomplete. Refresh to retry.'};
+    if(code==='AK_SCOPE')return {status:'error',message:'Activity events could not be verified for this account, filters or ordering.'};
+    return {status:'error',message:'Activity history could not be loaded. Refresh to retry.'};
+  }
+  function activityRows(events,query='') {
+    // Explicit projection; never present unrecognized fields returned by an API.
+    return find(events,query,['category','action','result','app_key','service_key','contract_key','version','request_id']).map(e=>{
+      const kind=e.category;
+      const title=kind==='version'?({create:'Draft created',save:'Draft saved',review:'Saved draft reviewed',publish:'Version published',deprecate:'Version deprecated'}[e.action]):
+        kind==='request'?({submit:'Access request submitted',review:'Request reviewed',approve:'Registry approval recorded',reject:'Registry rejection recorded'}[e.action]):
+        kind==='dependency'?(e.action==='create'?'Dependency declared':'Dependency declaration updated'):
+        ({success:'Successful attempt reported',failure:'Failed attempt reported',unavailable:'Observation unavailable reported'}[e.result]);
+      return {event_key:e.event_key,title,categoryLabel:activityCategoryLabels[kind],resultLabel:e.result,
+        identityLabel:(e.app_key?e.app_key+' → ':'')+e.service_key+' · '+e.contract_key+(e.version?' · v'+e.version:''),
+        revision:e.revision,occurredLabel:e.occurred_at_utc,actorLabel:'Registry owner',
+        showDigest:kind==='version',digestLabel:e.specification_sha256,
+        showRequest:kind==='request',requestLabel:e.request_id,
+        showRange:kind==='dependency',rangeLabel:kind==='dependency'?e.min_version+' inclusive → '+e.max_version+' exclusive':'',
+        showHealth:kind==='health',observedLabel:e.observed_at_utc,modeLabel:e.sync_mode,errorLabel:e.error_code||'None recorded',
+        contextLabel:kind==='request'?'Historical registry decision only; no service access grant.':
+          kind==='health'?'Historical owner observation; not independently verified current health.':
+          kind==='dependency'?'Historical declaration revision; not current compatibility.':'Historical lifecycle event and digest.'};
+    });
+  }
+
   function adapter(factory) {
     if (typeof factory !== 'function') throw new Error('Registry factory required');
     return {
@@ -382,6 +452,22 @@
             ? 'Registered '+key+' as proposed metadata. No service access was granted.'
             : 'Key '+key+' is already registered. The existing entry was not changed.'};
         } catch (error) { return registrationFailure(error); }
+      },
+      async activity(client,service,category,owner) {
+        if(!client||!owner)return {...activityFailure({code:'28000'}),events:[],total:0};
+        try {
+          const result=await factory(client,{owner}).listActivity(service,category);
+          const events=result?.events,total=result?.total;
+          if(!Array.isArray(events)||!Number.isSafeInteger(total)||total<0||events.length!==Math.min(total,100))throw {code:'AK_INCOMPLETE'};
+          if(events.some(e=>!validActivityEvent(e,owner,service,category))||new Set(events.map(e=>e.event_key)).size!==events.length)
+            throw {code:'AK_SCOPE'};
+          for(let i=1;i<events.length;i++){
+            const previous=events[i-1],next=events[i];
+            if(previous.occurred_at_utc<next.occurred_at_utc||
+              (previous.occurred_at_utc===next.occurred_at_utc&&previous.event_key>=next.event_key))throw {code:'AK_SCOPE'};
+          }
+          return {status:'ready',events,total};
+        }catch(error){return {...activityFailure(error),events:[],total:0};}
       },
       async health(client,service,owner) {
         if(!client||!service||!owner)return {...healthFailure({code:'28000'}),dependencies:[],reports:[],versions:[]};
@@ -497,7 +583,7 @@
       }
     };
   }
-  const tabs = Object.freeze(['apps','services','library','manage','requests','dependencies','health']);
+  const tabs = Object.freeze(['apps','services','library','manage','requests','dependencies','health','activity']);
   const find = (rows,query,fields) => {
     const term = String(query || '').trim().toLocaleLowerCase();
     return rows.filter(row => !term || fields.some(key => String(row[key] ?? '').toLocaleLowerCase().includes(term)));
@@ -536,7 +622,7 @@
       reviewerLabel:row.reviewed_by?'Registry owner':'Not recorded',deciderLabel:row.decided_by?'Registry owner':'Not recorded'
     }));
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, compareCandidate, healthDependencyKey, healthEligible, healthEditor, healthChange, healthFailure, healthAssessment, healthRows };
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, compareCandidate, healthDependencyKey, healthEligible, healthEditor, healthChange, healthFailure, healthAssessment, healthRows, activityRows, activityFailure };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();

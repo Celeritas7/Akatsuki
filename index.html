@@ -691,6 +691,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsRequestsTab }}" onClick="{{ showContractRequests }}" disabled="{{ registryEditorLocked }}">Access requests</button>
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsDependenciesTab }}" onClick="{{ showContractDependencies }}" disabled="{{ registryEditorLocked }}">Dependencies</button>
           <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsHealthTab }}" onClick="{{ showContractHealth }}" disabled="{{ registryEditorLocked }}">Integration health</button>
+          <button type="button" class="aka-nav-btn" aria-pressed="{{ contractsActivityTab }}" onClick="{{ showContractActivity }}" disabled="{{ registryEditorLocked }}">Activity history</button>
         </nav>
         <div role="status" aria-live="polite" style="color:{{ contractsStatusColor }};font-size:.9rem;line-height:1.5">{{ contractsStatusText }}</div>
         <sc-if value="{{ registryActionHasNotice }}">
@@ -862,6 +863,38 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                   </article>
                 </sc-for>
               </sc-if>
+            </section>
+          </sc-if>
+          <sc-if value="{{ contractsActivityTab }}">
+            <section aria-label="Registry activity workspace" style="display:flex;flex-direction:column;gap:12px">
+              <h2 style="margin:0;font-size:1.05rem">Activity history</h2>
+              <p class="aka-contract-note" style="margin:0">Read-only history of recorded registry events. Access decisions are not service grants, and historical health reports are not current health. The timeline shows up to 100 newest events for the selected service and event type. Search filters the loaded events only.</p>
+              <div class="aka-contract-grid">
+                <label><span class="aka-contract-note">Activity service</span><select class="aka-contract-field" value="{{ activityService }}" onChange="{{ changeActivityService }}" disabled="{{ registryEditorLocked }}"><option value="">All services</option><sc-for list="{{ contractServiceOptions }}" as="service"><option value="{{ service.service_key }}">{{ service.name }} · {{ service.service_key }}</option></sc-for></select></label>
+                <label><span class="aka-contract-note">Activity type</span><select class="aka-contract-field" value="{{ activityCategory }}" onChange="{{ changeActivityCategory }}" disabled="{{ registryEditorLocked }}"><option value="">All event types</option><option value="version">Contract versions</option><option value="request">Access requests</option><option value="dependency">Dependencies</option><option value="health">Health observations</option></select></label>
+              </div>
+              <button type="button" class="aka-action" onClick="{{ refreshContractActivity }}" disabled="{{ activityRefreshDisabled }}">Refresh activity</button>
+              <div role="status" aria-live="polite" class="aka-contract-note">{{ activityStatusText }}</div>
+              <sc-if value="{{ activityReady }}">
+                <sc-if value="{{ activityLimited }}"><p class="aka-contract-note" style="margin:0;color:#fdba74">Older matching events remain stored but are not shown. Narrow the service or type filter to inspect a more specific recent history.</p></sc-if>
+                <sc-for list="{{ activityCards }}" as="event">
+                  <article class="aka-contract-card">
+                    <h3>{{ event.title }}</h3>
+                    <p>{{ event.categoryLabel }} · {{ event.resultLabel }} · Revision {{ event.revision }}</p>
+                    <p>{{ event.identityLabel }}</p>
+                    <p>Recorded (UTC): {{ event.occurredLabel }}</p>
+                    <p>{{ event.contextLabel }}</p>
+                    <details><summary>Event details</summary>
+                      <p>Event ID: {{ event.event_key }}</p><p>Actor: {{ event.actorLabel }}</p>
+                      <sc-if value="{{ event.showDigest }}"><p>Recorded SHA-256: {{ event.digestLabel }}</p></sc-if>
+                      <sc-if value="{{ event.showRequest }}"><p>Request ID: {{ event.requestLabel }}</p></sc-if>
+                      <sc-if value="{{ event.showRange }}"><p>Declared range: {{ event.rangeLabel }}</p></sc-if>
+                      <sc-if value="{{ event.showHealth }}"><p>Observed (UTC): {{ event.observedLabel }}</p><p>Sync mode: {{ event.modeLabel }}</p><p>Error category: {{ event.errorLabel }}</p></sc-if>
+                    </details>
+                  </article>
+                </sc-for>
+              </sc-if>
+              <p class="aka-contract-note" style="margin:0">Registration itself has no historical journal in this release. Existing event records are shown as recorded; no activity is fabricated from current rows.</p>
             </section>
           </sc-if>
           <sc-if value="{{ contractsHealthTab }}">
@@ -1062,14 +1095,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
             </section>
           </sc-if>
         </sc-if>
-        <section aria-label="Planned contract functionality" style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
-          <h2 style="font-size:1rem;margin:0">Planned functionality</h2>
-          <p class="aka-contract-note" style="margin:0">Not implemented yet. No actions or status counts are shown for these features.</p>
-          <div class="aka-contract-grid">
-            <article class="aka-contract-card"><h3>Activity history</h3><p>A3C · Registry activity and changes</p></article>
-          </div>
-          <p class="aka-contract-note">Registration, contract lifecycle, access requests, dependency declarations and health observations are separate from planned activity history.</p>
-        </section>
       </section>
     </sc-if>
 
@@ -1618,7 +1643,7 @@ class Component extends DCLogic {
     const next={view,compose:false};
     if(['channel','board','standing'].includes(view)) next.dailyView=view;
     if(this.state.view==='contracts' && view!=='contracts') {
-      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
+      ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity();
       this.resetRegistryCoordination();
       Object.assign(next,this.emptyContracts('idle'));
     }
@@ -1633,6 +1658,7 @@ class Component extends DCLogic {
   _contractsStopped = false;
   _registryDeferredRefresh = false;
   _registryReconcile = null;
+  _activityEpoch = 0;
   _healthEpoch = 0;
   _healthPending = null;
   _dependencyEpoch = 0;
@@ -1730,15 +1756,19 @@ class Component extends DCLogic {
       healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:''};
   }
   invalidateHealth() {++this._healthEpoch;this._healthPending=null;}
+  emptyContractActivity() {
+    return {activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:''};
+  }
+  invalidateActivity() {++this._activityEpoch;}
   emptyContracts(status='idle') {
-    return {...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
+    return {...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),...this.emptyContractActivity(),registryActionNotice:'',contractsStatus:status,contractsMessage:'',contractsDataOwner:null,contractApps:[],contractServices:[],
       contractServiceKey:'',contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',
       contractsTab:'apps',contractsSearch:'',registrationDraft:null,registrationKind:null,registrationBusy:false,registrationMessage:'',registrationError:false};
   }
   resetContracts(session) {
     const owner=session?.user?.id||null;
     if(owner===this._contractsOwner) return;
-    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
+    this._contractsOwner=owner; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity();
     clearTimeout(this._contractsQueued); this.resetRegistryCoordination();
     this.setState(this.emptyContracts(owner?'idle':'signed-out'));
     if(owner && this.state.view==='contracts') this._contractsQueued=setTimeout(()=>this.loadContracts(),0);
@@ -1756,14 +1786,16 @@ class Component extends DCLogic {
     const priorManaged=this.state.contractsDataOwner===owner?this.state.managedService:(this.state.contractsStatus==='unavailable'?this.state.managedService:'');
     const priorDependency=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.dependencyService:'';
     const priorHealth=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.healthService:'';
-    this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
-    const blank={...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
+    const priorActivityService=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.activityService:'';
+    const priorActivityCategory=this.state.contractsDataOwner===owner||this.state.contractsStatus==='unavailable'?this.state.activityCategory:'';
+    this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity();
+    const blank={...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),...this.emptyContractActivity(),contractsDataOwner:null,contractApps:[],contractServices:[],contractServiceKey:'',
       contractVersions:[],contractVersionsStatus:'idle',contractVersionsMessage:'',contractsMessage:''};
     if(!owner || !this.sb || owner!==this._contractsOwner) {
       this.setState({...blank,contractsStatus:'signed-out'}); return;
     }
     if(navigator.onLine===false || !window.AkatsukiContractRegistry || !window.AkatsukiContractsView) {
-      this.setState({...blank,managedService:priorManaged,dependencyService:priorDependency,healthService:priorHealth,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
+      this.setState({...blank,managedService:priorManaged,dependencyService:priorDependency,healthService:priorHealth,activityService:priorActivityService,activityCategory:priorActivityCategory,contractServiceKey:priorService,contractsStatus:'unavailable',contractsMessage:'Registry unavailable. Connect and refresh.'}); return;
     }
     this.setState({...blank,contractsStatus:'loading'});
     let result;
@@ -1780,6 +1812,10 @@ class Component extends DCLogic {
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && this.state.contractsTab==='requests')this.loadAccess(this.accountTicket(),this._accessEpoch);
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorDependency && this.state.contractsTab==='dependencies' && result.services.some(s=>s.service_key===priorDependency))this.selectDependencyService(priorDependency,this.accountTicket(),this._dependencyEpoch);
       if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && priorHealth && this.state.contractsTab==='health' && result.services.some(s=>s.service_key===priorHealth))this.selectHealthService(priorHealth,this.accountTicket(),this._healthEpoch);
+      if(request===this._contractsRequest && this.contractsCurrent(owner) && ready && this.state.contractsTab==='activity'){
+        const selected=priorActivityService&&result.services.some(s=>s.service_key===priorActivityService)?priorActivityService:'';
+        this.loadActivity(selected,priorActivityCategory||'',this.accountTicket(),this._activityEpoch);
+      }
     });
   }
   registrationCurrent(ticket,epoch) {
@@ -1857,18 +1893,39 @@ class Component extends DCLogic {
     });
   }
   setContractTab(tab) {
-    if(!['apps','services','library','manage','requests','dependencies','health'].includes(tab) || !this.registryMayNavigate()) return;
+    if(!['apps','services','library','manage','requests','dependencies','health','activity'].includes(tab) || !this.registryMayNavigate()) return;
     if(this.state.contractsTab!==tab) {
-      this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth();
+      this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity();
       const service=this.state.contractServiceKey;
       const refreshLibrary=tab==='library'&&!!service;
       if(refreshLibrary)++this._versionsRequest;
-      this.setState({...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),contractsTab:tab,contractsSearch:'',
+      this.setState({...this.emptyManagement(),...this.emptyAccess(),...this.emptyDependencies(),...this.emptyContractHealth(),...this.emptyContractActivity(),contractsTab:tab,contractsSearch:'',
         ...(refreshLibrary?{contractVersions:[],contractVersionsStatus:'loading',contractVersionsMessage:''}:{})},()=>{
         if(refreshLibrary&&this.state.contractsTab==='library')this.selectContractService(service);
         if(tab==='requests'&&this.state.contractsTab==='requests')this.loadAccess(this.accountTicket(),this._accessEpoch);
+        if(tab==='activity'&&this.state.contractsTab==='activity')this.loadActivity('','',this.accountTicket(),this._activityEpoch);
       });
     }
+  }
+  activityCurrent(ticket,epoch) {
+    return this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner)&&this.state.contractsTab==='activity'&&epoch===this._activityEpoch;
+  }
+  async loadActivity(service,category,ticket,epoch) {
+    if(!this.activityCurrent(ticket,epoch)||!this.registrationReady(ticket)||!this.registryMayNavigate())return;
+    if((service!==''&&!this.state.contractServices.some(s=>s.service_key===service))||!['','version','request','dependency','health'].includes(category))return;
+    const current=++this._activityEpoch;
+    this.setState({...this.emptyContractActivity(),activityService:service,activityCategory:category,activityStatus:'loading'});
+    const view=window.AkatsukiContractsView;
+    let result;
+    try {
+      const client=this.registrationClient(this.state.session?.access_token);
+      result=await view.adapter(window.AkatsukiContractRegistry).activity(client,service,category,ticket.owner);
+    }catch(e){result={...view.activityFailure(e),events:[],total:0};}
+    if(!this.activityCurrent(ticket,current)||!this.registrationReady(ticket)||
+      this.state.activityService!==service||this.state.activityCategory!==category)return;
+    const ready=result.status==='ready';
+    this.setState({activityStatus:result.status,activityMessage:result.message||'',
+      activityEvents:ready?result.events:[],activityTotal:ready?result.total:0});
   }
   healthCurrent(ticket,epoch) {
     return this.accountCurrent(ticket)&&this.contractsCurrent(ticket.owner)&&this.state.contractsTab==='health'&&epoch===this._healthEpoch;
@@ -2258,8 +2315,8 @@ class Component extends DCLogic {
     const registered=this.state.contractServices.some(s=>s.service_key===serviceKey);
     const next={contractServiceKey:registered?serviceKey:'',contractVersions:[],contractVersionsStatus:registered?'loading':'idle',contractVersionsMessage:''};
     if(this.state.contractsTab!=='library') {
-      this.invalidateManagement();this.invalidateAccess();this.invalidateDependencies();this.invalidateHealth();
-      Object.assign(next,this.emptyManagement(),this.emptyAccess(),this.emptyDependencies(),this.emptyContractHealth(),{contractsTab:'library',contractsSearch:''});
+      this.invalidateManagement();this.invalidateAccess();this.invalidateDependencies();this.invalidateHealth();this.invalidateActivity();
+      Object.assign(next,this.emptyManagement(),this.emptyAccess(),this.emptyDependencies(),this.emptyContractHealth(),this.emptyContractActivity(),{contractsTab:'library',contractsSearch:''});
     }
     this.setState(next);
     if(!registered) return;
@@ -2375,6 +2432,7 @@ class Component extends DCLogic {
     accessRows:[],accessStatus:'idle',accessStatusMessage:'',accessEditor:null,accessBusy:false,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',
     dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
     healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:'',
+    activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -2427,7 +2485,7 @@ class Component extends DCLogic {
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);clearInterval(this._contractHealthTimer);
-    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
+    this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
@@ -2700,6 +2758,9 @@ class Component extends DCLogic {
       approve:()=>this.openAccess('approve',row,accessTicket,accessEpoch),
       reject:()=>this.openAccess('reject',row,accessTicket,accessEpoch)
     })):[];
+    const activityTicket=this.accountTicket(),activityEpoch=this._activityEpoch;
+    const activityReady=registryReady&&S.contractsTab==='activity'&&S.activityStatus==='ready';
+    const activityCards=activityReady?registryView.activityRows(S.activityEvents,registryQuery):[];
     const healthTicket=this.accountTicket(),healthEpoch=this._healthEpoch;
     const healthService=registryReady?S.contractServices.find(s=>s.service_key===S.healthService):null;
     const contractHealthReady=registryReady&&S.contractsTab==='health'&&S.healthStatus==='ready'&&!!healthService;
@@ -2937,6 +2998,17 @@ class Component extends DCLogic {
       editAccessPurpose:e=>this.editAccess('purpose',e.target.value,accessTicket,accessEpoch),
       editAccessNote:e=>this.editAccess('note',e.target.value,accessTicket,accessEpoch),
       cancelAccess:()=>this.cancelAccess(accessTicket,accessEpoch),submitAccess:()=>this.submitAccess(accessTicket,accessEpoch),
+      contractsActivityTab:S.contractsTab==='activity',showContractActivity:()=>this.setContractTab('activity'),
+      activityReady,activityCards,activityService:registryReady?S.activityService:'',activityCategory:registryReady?S.activityCategory:'',
+      activityLimited:activityReady&&S.activityTotal>S.activityEvents.length,
+      activityStatusText:S.activityStatus==='loading'?'Loading recorded activity…':
+        activityReady?(S.activityTotal===0?'No recorded activity for these filters.':
+          'Showing '+activityCards.length+' of '+S.activityEvents.length+' loaded event(s); '+S.activityTotal+' total for the service/type filters.'):
+          (S.activityMessage||'Activity history unavailable. Refresh activity.'),
+      activityRefreshDisabled:!registryReady||registryEditorLocked||S.activityStatus==='loading',
+      changeActivityService:e=>this.loadActivity(e.target.value,S.activityCategory,activityTicket,activityEpoch),
+      changeActivityCategory:e=>this.loadActivity(S.activityService,e.target.value,activityTicket,activityEpoch),
+      refreshContractActivity:()=>this.loadActivity(S.activityService,S.activityCategory,activityTicket,activityEpoch),
       contractsHealthTab:S.contractsTab==='health',showContractHealth:()=>this.setContractTab('health'),
       contractHealthReady,healthCards,healthService:registryReady?S.healthService:'',healthEditor:healthEdit,healthEditorOpen:!!S.healthEditor,
       healthBusy:S.healthBusy,healthDepOptions,healthVersionOptions,healthVersionDisabled:S.healthBusy||!healthVersionOptions.length,
@@ -3003,7 +3075,7 @@ class Component extends DCLogic {
       editVersionSpec:e=>this.editVersion('spec',e.target.value,manageTicket,manageEpoch),
       cancelVersion:()=>this.cancelVersion(manageTicket,manageEpoch),submitVersion:()=>this.submitVersion(manageTicket,manageEpoch),
       contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value}),clearContractsSearch:()=>this.setState({contractsSearch:''}),
-      contractsSearchLabel:S.contractsTab==='health'?'Search application, contract, version or health status':S.contractsTab==='dependencies'?'Search application, contract or authentication mode':S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
+      contractsSearchLabel:S.contractsTab==='activity'?'Search loaded activity by application, contract, action or result':S.contractsTab==='health'?'Search application, contract, version or health status':S.contractsTab==='dependencies'?'Search application, contract or authentication mode':S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
       contractsStatusText:registryReady?'Registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
         !S.session?'Sign in to read your registry. No example records are substituted.':
         navigator.onLine===false?'Registry unavailable while offline. Connect and refresh.':
