@@ -25,12 +25,36 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         akatsuki_contract_requests:[],
         akatsuki_contract_dependencies:[],
         akatsuki_contract_health:[],
+        akatsuki_contract_activity:[],
         akatsuki_contract_versions:[{user_id:owner,service_key:'fixture-service',contract_key:'fixture-contract',version:'1.0.0',lifecycle:'published',specification_text:'{"resources": ["fixture-resource"]}',specification_sha256:'a'.repeat(64),revision:0,reviewed_at:null,reviewed_sha256:null}]
       };
       // Synthetic fixture only: let the review compare unrelated metadata byte-for-byte.
       window.fixtureRegistryMetadata=()=>JSON.parse(JSON.stringify({
         apps:data.akatsuki_contract_apps,services:data.akatsuki_contract_services,versions:data.akatsuki_contract_versions
       }));
+      // Simulate the A3C projection from successful fixture mutations. The SQL
+      // suite independently verifies the real union of append-only journals.
+      const utc6=value=>value.replace('Z','000Z');
+      const recordActivity=(category,row,action,result,overrides={})=>{
+        const app_key=category==='version'?null:row.app_key,version=category==='dependency'?null:row.version;
+        const key=category==='request'?['request',row.request_id,row.revision]:
+          category==='version'?[category,row.service_key,row.contract_key,version,row.revision]:
+          category==='dependency'?[category,app_key,row.service_key,row.contract_key,row.revision]:
+          [category,app_key,row.service_key,row.contract_key,version,row.revision];
+        const time=utc6(category==='health'?row.reported_at:new Date().toISOString());
+        data.akatsuki_contract_activity.push({user_id:owner,actor_id:owner,event_key:key.join(':'),category,app_key,service_key:row.service_key,
+          contract_key:row.contract_key,version,request_id:category==='request'?row.request_id:null,revision:row.revision,action,result,
+          occurred_at_utc:time,specification_sha256:category==='version'?(row.specification_sha256||'d'.repeat(64)):null,
+          min_version:category==='dependency'?row.min_version:null,max_version:category==='dependency'?row.max_version:null,
+          observed_at_utc:category==='health'?utc6(row.observed_at):null,sync_mode:category==='health'?row.sync_mode:null,
+          error_code:category==='health'?row.error_code:null,...overrides});
+      };
+      const sortedActivity=rows=>rows.slice().sort((a,b)=>a.occurred_at_utc===b.occurred_at_utc?(a.event_key<b.event_key?-1:a.event_key>b.event_key?1:0):(a.occurred_at_utc>b.occurred_at_utc?-1:1));
+      window.fixtureActivityEvidence=()=>JSON.parse(JSON.stringify(sortedActivity(data.akatsuki_contract_activity)));
+      window.fixtureActivityOverflow=()=>{
+        // Older synthetic entries only: exercise the bounded view contract.
+        for(let i=1;i<=105;i++)recordActivity('version',{service_key:'fixture-service',contract_key:'old-history',version:'1.0.0',revision:i},'save','draft',{occurred_at_utc:'2000-01-01T00:00:00.000000Z'});
+      };
       window.fixtureHealthEvidence=()=>JSON.parse(JSON.stringify(data.akatsuki_contract_health));
       window.fixtureHealthRelated=()=>JSON.parse(JSON.stringify({dependencies:data.akatsuki_contract_dependencies,requests:data.akatsuki_contract_requests}));
       window.fixtureCompatibilityEvidence=()=>{
@@ -50,21 +74,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         rpc:async(name,args)=>{if(name!=='akatsuki_broadcast_feed')fixtureWrites.push(name);return {data:[],error:null}},
         from(table){
           const source=table==='akatsuki_contract_version_text'?'akatsuki_contract_versions':table;
-          const filters=[];let count=false;
+          const filters=[];let count=false,limit=null;
           const q={select(_fields,opts){count=opts?.count==='exact';return q},
             eq(k,v){filters.push(r=>r[k]===v);return q},
             in(k,v){filters.push(r=>v.includes(r[k]));return q},
-            order(){return q},limit(){return q},gte(){return q},lt(){return q},lte(){return q},neq(){return q},is(){return q},not(){return q},
+            order(){return q},limit(n){limit=n;return q},gte(){return q},lt(){return q},lte(){return q},neq(){return q},is(){return q},not(){return q},
             async maybeSingle(){const rows=(data[source]||[]).filter(r=>filters.every(f=>f(r)));return {data:rows[0]||null,error:null};},
             then(resolve,reject){
               fixtureReads.push(table);
               if(table==='akatsuki_task_status'&&fixtureReminderMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table.startsWith('akatsuki_contract_')&&fixtureMode==='missing')return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_version_text'&&window.fixtureExactMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
+              if(table==='akatsuki_contract_activity'&&window.fixtureActivityMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_health'&&window.fixtureHealthMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_dependencies'&&window.fixtureDependencyMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               if(table==='akatsuki_contract_requests'&&window.fixtureAccessTableMissing)return Promise.resolve({data:null,error:{code:'PGRST205'}}).then(resolve,reject);
               const rows=(data[source]||[]).filter(r=>filters.every(f=>f(r)));
+              if(table==='akatsuki_contract_activity'){
+                const sorted=sortedActivity(rows),slice=sorted.slice(0,limit??sorted.length);
+                if(window.fixtureActivityIncomplete)slice.pop();
+                return Promise.resolve({data:slice,error:null,count:count?rows.length:null}).then(resolve,reject);
+              }
               return Promise.resolve({data:rows,error:null,count:count?rows.length:null}).then(resolve,reject);
             }
           };return q;
@@ -89,6 +119,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
               last_attempt_at:m.outcome==='unavailable'?row?.last_attempt_at||null:m.observed_at,
               last_success_at:m.outcome==='success'?m.observed_at:row?.last_success_at||null};
             if(row)Object.assign(row,next);else{row=next;rows.push(row);}
+            recordActivity('health',row,'report',row.outcome);
             if(window.fixtureLoseHealthAck){window.fixtureLoseHealthAck=false;return {data:null,error:{code:'NETWORK_LOST'}};}
             return {data:{app_key:row.app_key,service_key:row.service_key,contract_key:row.contract_key,version:row.version,outcome:row.outcome,revision:row.revision}};
           }
@@ -103,6 +134,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
               if(!row||row.revision!==revision)return {error:{code:'40001'}};
               Object.assign(row,m,{revision:revision+1});
             }
+            recordActivity('dependency',row,action,row.active?'active':'inactive');
             return {data:{action,app_key:row.app_key,service_key:row.service_key,contract_key:row.contract_key,revision:row.revision}};
           }
           if(name==='akatsuki_contract_request_change'){
@@ -124,6 +156,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
                 row.status=action==='approve'?'approved':'rejected';row.revision=2;row.decided_by=owner;row.decided_at='2026-11-29T02:00:00Z';row.decision_note=payload.note;
               }else return {error:{code:'55000'}};
             }
+            recordActivity('request',row,action,row.status);
             if(window.fixtureLoseRequestAck){window.fixtureLoseRequestAck=false;return {data:null,error:{code:'NETWORK_LOST'}};}
             return {data:{action,request_id,status:row.status,revision:row.revision}};
           }
@@ -146,6 +179,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
               if(action==='publish'){row.lifecycle='published';row.published_at='2026-11-29T00:00:00Z';row.specification_sha256=row.reviewed_sha256;}
               if(action==='deprecate'){row.lifecycle='deprecated';row.deprecated_at='2026-11-29T01:00:00Z';}
             }
+            recordActivity('version',row,action,row.lifecycle);
             return {data:{action,service_key,contract_key,version,revision:row.revision,lifecycle:row.lifecycle}};
           }
           if(name!=='akatsuki_contract_register')throw Error('Unexpected registration RPC');
@@ -886,6 +920,73 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.deepEqual(await page.evaluate(()=>window.fixtureHealthRelated()),healthRelated);
     await fits('A3B health 320');
     console.log('PASS A3B real runtime: unknown/inactive/stale/reported failure/unavailable/success, preserved clocks, editor protection, lost acknowledgement reconciliation and missing schema recovery');
+
+    // A3C: read the same journals produced by the complete integrated journey.
+    const activityWriteBase=await page.evaluate(()=>fixtureWrites.length);
+    const activityEvidence=await page.evaluate(()=>window.fixtureActivityEvidence());
+    assert(activityEvidence.length>20&&activityEvidence.length<100);
+    assert.equal(new Set(activityEvidence.map(e=>e.event_key)).size,activityEvidence.length);
+    assert.deepEqual([...new Set(activityEvidence.map(e=>e.category))].sort(),['dependency','health','request','version']);
+    await tabs.getByRole('button',{name:'Activity history',exact:true}).click();
+    const activity=page.getByRole('region',{name:'Registry activity workspace'});
+    const activityService=activity.getByLabel('Activity service');
+    const activityType=activity.getByLabel('Activity type');
+    const activityRefresh=activity.getByRole('button',{name:'Refresh activity'});
+    const activityArticles=activity.getByRole('article');
+    await activity.getByText('Showing '+activityEvidence.length+' of '+activityEvidence.length+' loaded event(s); '+activityEvidence.length+' total for the service/type filters.',{exact:true}).waitFor();
+    assert.equal(await activityArticles.count(),activityEvidence.length);
+    assert.deepEqual(await activityArticles.getByText(/^Recorded \(UTC\): /).allTextContents(),activityEvidence.map(e=>'Recorded (UTC): '+e.occurred_at_utc));
+    await activityService.selectOption('new-service');
+    await activityType.selectOption('health');
+    await activity.getByText('Showing 4 of 4 loaded event(s); 4 total for the service/type filters.',{exact:true}).waitFor();
+    const failed=activityArticles.filter({has:heading('Failed attempt reported')});
+    await failed.getByText('Health observation · failure · Revision 1',{exact:true}).waitFor();
+    await failed.getByText('Event details',{exact:true}).click();
+    await failed.getByText('Error category: timeout',{exact:true}).waitFor();
+    await failed.getByText('Observed (UTC): '+times[1].replace('Z','000Z'),{exact:true}).waitFor();
+    await failed.getByText('Historical owner observation; not independently verified current health.',{exact:true}).waitFor();
+    await activityType.selectOption('dependency');
+    const inactiveEvent=activityArticles.filter({hasText:'Dependency · inactive · Revision 2'});
+    await inactiveEvent.waitFor();
+    await inactiveEvent.getByText('Historical declaration revision; not current compatibility.',{exact:true}).waitFor();
+    await activityType.selectOption('request');
+    await activity.getByRole('heading',{name:'Registry approval recorded',exact:true}).first().waitFor();
+    assert(!(await activity.innerText()).includes('Closure approval 日本語'));
+    await activityType.selectOption('version');
+    await activity.getByRole('heading',{name:'Version published',exact:true}).first().waitFor();
+
+    // Missing/incomplete data is not an empty successful timeline.
+    await page.evaluate(()=>window.fixtureActivityMissing=true);
+    await activityRefresh.click();await activity.getByText(/Activity history is not deployed/).waitFor();
+    assert.equal(await activityArticles.count(),0);
+    await page.evaluate(()=>{window.fixtureActivityMissing=false;window.fixtureActivityIncomplete=true;});
+    await activityRefresh.click();await activity.getByText(/Activity history response was incomplete/).waitFor();
+    assert.equal(await activityArticles.count(),0);
+    await page.evaluate(()=>window.fixtureActivityIncomplete=false);
+    await activityRefresh.click();
+    await activity.getByRole('heading',{name:'Version published',exact:true}).first().waitFor();
+
+    // Show an explicit limit rather than pretending the latest slice is all history.
+    await page.evaluate(()=>window.fixtureActivityOverflow());
+    await activityService.selectOption('');
+    await activityType.selectOption('');
+    const total=activityEvidence.length+105;
+    await activity.getByText('Showing 100 of 100 loaded event(s); '+total+' total for the service/type filters.',{exact:true}).waitFor();
+    await activity.getByText(/Older matching events remain stored/).waitFor();
+    assert.equal(await activityArticles.count(),100);
+    const search=page.getByLabel('Search loaded activity by application, contract, action or result');
+    await search.fill('not-a-real-event-key');
+    await activity.getByText('Showing 0 of 100 loaded event(s); '+total+' total for the service/type filters.',{exact:true}).waitFor();
+    assert.equal(await activityArticles.count(),0);
+    await search.fill('');
+    await activityService.selectOption('new-service');await activityType.selectOption('health');
+    await activity.getByText('Showing 4 of 4 loaded event(s); 4 total for the service/type filters.',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),activityWriteBase);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureHealthEvidence()),evidence);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureRegistryMetadata()),healthMetadata);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureHealthRelated()),healthRelated);
+    await fits('A3C activity 320');
+    console.log('PASS A3C real runtime: four historical event types, UTC order, redaction, service/type/search filters, bounded slice, missing/incomplete data and read-only history');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');
