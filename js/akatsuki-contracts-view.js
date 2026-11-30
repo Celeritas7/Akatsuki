@@ -325,7 +325,8 @@
     return {status:'error',reconcile:true,message:'Health report was not confirmed. Cancel and refresh to reconcile saved state.'};
   }
   function healthAssessment(row,eligible,version,now=Date.now()) {
-    if(!eligible)return {status:'inactive',reason:'Dependency inactive or application/service retired or unavailable'};
+    if(eligible===null)return {status:'unknown',reason:'Application or service evidence unavailable'};
+    if(!eligible)return {status:'inactive',reason:'Dependency inactive or application/service retired'};
     if(!row)return {status:'unknown',reason:'No observation reported for this dependency'};
     if(!version||!['published','deprecated'].includes(version.lifecycle))return {status:'unknown',reason:'Exact version evidence unavailable; historical observation only'};
     const observed=healthTime(row.observed_at),received=healthTime(row.reported_at);
@@ -334,12 +335,13 @@
     if(now-observed>=healthFreshMs)return {status:'stale',reason:'Observation is at least 24 hours old; current result unknown'};
     if(row.outcome==='success')return {status:'reported success',reason:'Owner reported a successful attempt; not independently verified'};
     if(row.outcome==='failure')return {status:'reported failure',reason:'Owner reported a failed attempt; not independently verified'};
-    return {status:'unavailable',reason:'Owner reported observation unavailable; no attempt inferred'};
+    if(row.outcome==='unavailable')return {status:'unavailable',reason:'Owner reported observation unavailable; no attempt inferred'};
+    return {status:'unknown',reason:'Unrecognized observation result'};
   }
   function healthRows(dependencies,reports,versions,apps,service,query='',now=Date.now()) {
     const rows=[];
     for(const dep of dependencies) {
-      const app=apps.find(a=>a.app_key===dep.app_key),eligible=healthEligible(dep,app,service);
+      const app=apps.find(a=>a.app_key===dep.app_key),eligible=app&&service?healthEligible(dep,app,service):null;
       const saved=reports.filter(r=>r.service_key===dep.service_key&&healthDependencyKey(r)===healthDependencyKey(dep));
       for(const r of saved.length?saved:[null]){
         const v=r&&versions.find(x=>x.service_key===r.service_key&&x.contract_key===r.contract_key&&x.version===r.version);
