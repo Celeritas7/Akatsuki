@@ -996,10 +996,18 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                     <p>{{ dep.reason }}</p>
                     <p>Suggested version: {{ dep.candidateLabel }}</p>
                     <p>Version range: {{ dep.rangeLabel }}</p>
-                    <details><summary>Declared requirements and version checks</summary>
+                    <details><summary>Declared requirements</summary>
                       <p>Authentication mode: {{ dep.auth_mode }}</p><p>Required: {{ dep.requiredLabel }}</p><p>Optional: {{ dep.optionalLabel }}</p><p>Offline fallback: {{ dep.fallbackLabel }}</p>
-                      <sc-for list="{{ dep.checks }}" as="check"><p>{{ check.label }}</p></sc-for>
                     </details>
+                    <sc-if value="{{ dep.hasChecks }}">
+                      <button type="button" class="aka-action" aria-expanded="{{ dep.showChecks }}" onClick="{{ dep.toggleChecks }}" disabled="{{ registryEditorLocked }}">{{ dep.checkButtonLabel }}</button>
+                      <sc-if value="{{ dep.showChecks }}">
+                        <section aria-label="Detailed version checks" style="overflow-wrap:anywhere">
+                          <p class="aka-contract-note">All {{ dep.checkCount }} version checks for this dependency. Open another dependency to replace this list.</p>
+                          <sc-for list="{{ dep.checks }}" as="check"><p class="aka-version-check">{{ check.label }}</p></sc-for>
+                        </section>
+                      </sc-if>
+                    </sc-if>
                     <button type="button" class="aka-action" onClick="{{ dep.edit }}" disabled="{{ registryEditorLocked }}">Edit dependency</button>
                   </article>
                 </sc-for>
@@ -1793,7 +1801,7 @@ class Component extends DCLogic {
   }
   emptyDependencies() {
     return {dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,
-      dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:''};
+      dependencyImpact:'',dependencySnapshot:null,dependencyFocus:'',dependencyChecks:[],dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:''};
   }
   invalidateDependencies() {++this._dependencyEpoch;this._dependencyPending=null;}
   emptyContractHealth() {
@@ -2065,9 +2073,12 @@ class Component extends DCLogic {
       result=await view.adapter(window.AkatsukiContractRegistry).dependencies(client,selected,ticket.owner);
     }catch(e){result={...view.dependencyFailure(e),dependencies:[],versions:[],complete:false};}
     if(!this.dependencyCurrent(ticket,current)||this.state.dependencyService!==selected||this.state.contractsDataOwner!==ticket.owner)return;
+    const ready=result.status==='ready',complete=ready&&result.complete===true;
+    const snapshot=ready?view.createDependencySnapshot(result.dependencies,result.versions,complete,this.state.contractApps,
+      this.state.contractServices.find(s=>s.service_key===selected)):null;
     this.setState({dependencyStatus:result.status,dependencyStatusMessage:result.message||'',
-      dependencyRows:result.status==='ready'?result.dependencies:[],dependencyVersions:result.status==='ready'?result.versions:[],
-      dependencyComplete:result.status==='ready'&&result.complete===true});
+      dependencyRows:ready?result.dependencies:[],dependencyVersions:ready?result.versions:[],
+      dependencyComplete:complete,dependencySnapshot:snapshot,dependencyFocus:'',dependencyChecks:[]});
   }
   openDependency(row,ticket,epoch) {
     if(!this.dependencyCurrent(ticket,epoch)||!this.dependencyReady(ticket)||!this.registryMayNavigate())return;
@@ -2079,7 +2090,7 @@ class Component extends DCLogic {
     }else if(this.state.dependencyRows.length>=250||!this.state.contractApps.some(a=>a.lifecycle!=='retired')||
       this.state.contractServices.find(s=>s.service_key===service)?.lifecycle==='retired')return;
     ++this._dependencyEpoch;
-    this.setState({dependencyEditor:view.dependencyEditor(saved,service),dependencyMessage:'',dependencyError:false,registryActionNotice:''});
+    this.setState({dependencyFocus:'',dependencyChecks:[],dependencyEditor:view.dependencyEditor(saved,service),dependencyMessage:'',dependencyError:false,registryActionNotice:''});
   }
   editDependency(field,value,ticket,epoch) {
     if(!this.dependencyCurrent(ticket,epoch)||this.registryPending()||!this.state.dependencyEditor)return;
@@ -2094,6 +2105,16 @@ class Component extends DCLogic {
     if(!this.dependencyCurrent(ticket,epoch)||this.registryPending()||this.registryEditor()!=='dependency')return;
     ++this._dependencyEpoch;
     this.setState({dependencyEditor:null,dependencyMessage:'',dependencyError:false},()=>this.registryAfterCancel(ticket));
+  }
+  toggleDependencyChecks(row,ticket,epoch) {
+    if(!this.dependencyCurrent(ticket,epoch)||!this.dependencyReady(ticket)||!this.registryMayNavigate())return;
+    const snapshot=this.state.dependencySnapshot,view=window.AkatsukiContractsView;
+    if(!snapshot||!row)return;
+    const key=view.dependencyIdentity(row);
+    const saved=snapshot.rows(this.state.contractsSearch).find(d=>view.dependencyIdentity(d)===key&&d.service_key===row.service_key&&d.revision===row.revision);
+    if(!saved||!saved.checkCount)return;
+    if(this.state.dependencyFocus===key)this.setState({dependencyFocus:'',dependencyChecks:[]});
+    else this.setState({dependencyFocus:key,dependencyChecks:snapshot.details(key)});
   }
   changeDependencyImpact(value,ticket,epoch) {
     if(!this.dependencyCurrent(ticket,epoch)||!this.dependencyReady(ticket)||!this.registryMayNavigate())return;
@@ -2129,7 +2150,7 @@ class Component extends DCLogic {
     const completed=++this._dependencyEpoch;
     await new Promise(resolve=>this.setState({dependencyEditor:null,dependencyBusy:false,dependencyMessage:result.message,dependencyError:false,
       registryActionNotice:(this._registryDeferredRefresh||navigator.onLine===false)?result.message:'',
-      dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencyStatus:'loading'},resolve));
+      dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencySnapshot:null,dependencyFocus:'',dependencyChecks:[],dependencyStatus:'loading'},resolve));
     if(!this.dependencyCurrent(ticket,completed))return;
     if(this._registryDeferredRefresh||navigator.onLine===false)await this.loadContracts();
     else await this.selectDependencyService(service,ticket,completed,result.message);
@@ -2571,7 +2592,7 @@ class Component extends DCLogic {
     registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false,registryActionNotice:'',
     managedService:'',managedRows:[],managedStatus:'idle',managedStatusMessage:'',managedEditor:null,managedBusy:false,managedMessage:'',managedError:false,
     accessRows:[],accessStatus:'idle',accessStatusMessage:'',accessEditor:null,accessBusy:false,accessMessage:'',accessError:false,accessVersions:[],accessTargetStatus:'idle',accessTargetMessage:'',
-    dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
+    dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencySnapshot:null,dependencyFocus:'',dependencyChecks:[],dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
     healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:'',
     activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
@@ -2919,8 +2940,14 @@ class Component extends DCLogic {
     const depService=registryReady?S.contractServices.find(s=>s.service_key===S.dependencyService):null;
     const depReady=registryReady&&S.contractsTab==='dependencies'&&S.dependencyStatus==='ready'&&!!depService;
     const depEdit=S.dependencyEditor||{};
-    const depRows=depReady?registryView.dependencyRows(S.dependencyRows,S.dependencyVersions,S.dependencyComplete,S.contractApps,depService,registryQuery).map(d=>({...d,edit:()=>this.openDependency(d,depTicket,depEpoch)})):[];
-    const depImpactRows=depReady?registryView.dependencyImpact(S.dependencyRows,S.dependencyVersions,S.dependencyImpact,S.dependencyComplete,S.contractApps,depService):[];
+    const depSnapshot=depReady?S.dependencySnapshot:null;
+    const depRows=depSnapshot?depSnapshot.rows(registryQuery).map(d=>{
+      const showChecks=S.dependencyFocus===registryView.dependencyIdentity(d);
+      return {...d,hasChecks:d.checkCount>0,showChecks,checks:showChecks?S.dependencyChecks:[],
+        checkButtonLabel:showChecks?'Hide version checks':'Show '+d.checkCount+' version checks',
+        toggleChecks:()=>this.toggleDependencyChecks(d,depTicket,depEpoch),edit:()=>this.openDependency(d,depTicket,depEpoch)};
+    }):[];
+    const depImpactRows=depSnapshot?depSnapshot.impact(S.dependencyImpact):[];
     const depApps=registryReady?S.contractApps.filter(a=>a.lifecycle!=='retired'||a.app_key===depEdit.app_key):[];
     const editDep=field=>e=>this.editDependency(field,e.target.value,depTicket,depEpoch);
     const account=this.accountTicket(), demo=!this.cfg();
@@ -3245,7 +3272,7 @@ class Component extends DCLogic {
       editVersionNumber:e=>this.editVersion('version',e.target.value,manageTicket,manageEpoch),
       editVersionSpec:e=>this.editVersion('spec',e.target.value,manageTicket,manageEpoch),
       cancelVersion:()=>this.cancelVersion(manageTicket,manageEpoch),submitVersion:()=>this.submitVersion(manageTicket,manageEpoch),
-      contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value}),clearContractsSearch:()=>this.setState({contractsSearch:''}),
+      contractsSearch:registryQuery,setContractsSearch:e=>this.setState({contractsSearch:e.target.value,dependencyFocus:'',dependencyChecks:[]}),clearContractsSearch:()=>this.setState({contractsSearch:'',dependencyFocus:'',dependencyChecks:[]}),
       contractsSearchLabel:S.contractsTab==='activity'?'Search loaded activity by application, contract, action or result':S.contractsTab==='health'?'Search application, contract, version or health status':S.contractsTab==='dependencies'?'Search application, contract or authentication mode':S.contractsTab==='requests'?'Search application, service, contract, version or request status':['library','manage'].includes(S.contractsTab)?'Search contract key, version or lifecycle':'Search name, key or lifecycle',
       contractsStatusText:registryReady?'Registry · '+S.contractApps.length+' applications · '+S.contractServices.length+' services':
         !S.session?'Sign in to read your registry. No example records are substituted.':
