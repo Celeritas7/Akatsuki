@@ -1,0 +1,31 @@
+{
+  "repository": "Celeritas7/transit-atlas",
+  "commit": "08b2275b66d81927e24f1035e5221d129218bfaf",
+  "usage": "Test-only pinned implementation snapshot; never imported by production code.",
+  "files": [
+    {
+      "source": "examples/server-consumer.mjs",
+      "path": "server-consumer.mjs",
+      "gitBlobSha": "f272624ab36d6a1f1cd1cd02c4debb5905209bfc",
+      "bytes": 6551
+    },
+    {
+      "source": "supabase/functions/_shared/api-handler.mjs",
+      "path": "api-handler.mjs",
+      "gitBlobSha": "61ead3e7065336aa9c3df94d3970d7b7c8b7a9f6",
+      "bytes": 17937
+    },
+    {
+      "source": "supabase/functions/_shared/supabase-adapter.mjs",
+      "path": "supabase-adapter.mjs",
+      "gitBlobSha": "0fa70f4dfcaf78a0131de887dd209f7a5a7847f2",
+      "bytes": 4201
+    },
+    {
+      "source": "supabase/functions/_shared/transit-engine.mjs",
+      "path": "transit-engine.mjs",
+      "gitBlobSha": "c0adbe665f4f289ce11cbe330c4c816124c7e656",
+      "bytes": 168163
+    }
+  ]
+}
