@@ -974,11 +974,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await activity.getByText('Showing 100 of 100 loaded event(s); '+total+' total for the service/type filters.',{exact:true}).waitFor();
     await activity.getByText(/Older matching events remain stored/).waitFor();
     assert.equal(await activityArticles.count(),100);
-    const search=page.getByLabel('Search loaded activity by application, contract, action or result');
-    await search.fill('not-a-real-event-key');
+    const activitySearch=page.getByLabel('Search loaded activity by application, contract, action or result');
+    await activitySearch.fill('not-a-real-event-key');
     await activity.getByText('Showing 0 of 100 loaded event(s); '+total+' total for the service/type filters.',{exact:true}).waitFor();
     assert.equal(await activityArticles.count(),0);
-    await search.fill('');
+    await activitySearch.fill('');
     await activityService.selectOption('new-service');await activityType.selectOption('health');
     await activity.getByText('Showing 4 of 4 loaded event(s); 4 total for the service/type filters.',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>fixtureWrites.length),activityWriteBase);
