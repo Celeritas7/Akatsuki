@@ -212,7 +212,12 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     const oldFeed=arm('desktop',A,rpcFeed,'old-a-feed');
     await refresh();await until(()=>oldFeed.claimed,'old owner feed held');
     await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-b'));
-    await alarm(desktop).getByRole('heading',{name:'Owner B private reminder',exact:true}).waitFor();
+    try{
+      await alarm(desktop).getByRole('heading',{name:'Owner B private reminder',exact:true}).waitFor({timeout:5000});
+    }catch(error){
+      const observed=await desktop.evaluate(()=>({session:window.fixtureSession(),now:new Date().toISOString(),attempts:window.fixtureAttempts,responses:window.fixtureResponses,body:document.body.innerText,panel:document.querySelector('[data-akatsuki-broadcast-panel]')?.shadowRoot?.textContent,alarm:document.querySelector('[data-akatsuki-broadcast]')?.shadowRoot?.textContent}));
+      throw Error('Account-switch observation: '+JSON.stringify({observed,errors,calls:calls.slice(-35),occurrences:fixture.occurrences,now:fixture.now}),{cause:error});
+    }
     assert.equal(await sheet(desktop).count(),0);
     await desktop.evaluate(()=>window.fixtureOldSave.click());
     assert.equal(writes().length,beforeSwitch,'detached previous-account Save is inert');
