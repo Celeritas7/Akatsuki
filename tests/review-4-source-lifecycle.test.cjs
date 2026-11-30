@@ -77,7 +77,7 @@ test('Review 4 pinned historical source wrappers: reproduce stale feed and cross
       await until(()=>pending,'initial owner A feed captured '+app);
       await open();
       const oldRoot=root(w,'panel'),oldSave=await until(()=>button(oldRoot,'Add task'),'source editor '+app);
-      assert(oldRoot.textContent.includes('Owner A draft'));
+      assert.match(oldRoot.querySelector('input[placeholder="What needs doing"]').value,/Owner A draft/,app+' source draft input');
       assert.equal(f.occurrences.length,1);
       await transition();
       assert.equal(owner,B);
