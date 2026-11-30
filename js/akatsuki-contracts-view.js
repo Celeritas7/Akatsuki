@@ -262,6 +262,100 @@
       return {app_key:d.app_key,importance:d.importance,...assessed,label:(app?.name||d.app_key)+' ('+d.app_key+') · '+d.importance+' · '+assessed.status+' — '+assessed.reason};
     });
   }
+  const healthOutcomes=['success','failure','unavailable'];
+  const healthModes=['online','offline','unknown'];
+  const healthErrors=['network','authentication','permission','timeout','service','invalid-response','other'];
+  const healthFreshMs=24*60*60*1000;
+  const healthDependencyKey=row=>row.app_key+'@'+row.contract_key;
+  const healthTargetKey=row=>healthDependencyKey(row)+'@'+row.version;
+  const healthTime=value=>typeof value==='string'&&value.length>0?Date.parse(value):NaN;
+  const healthDateText=value=>typeof value==='string'&&/^[2-9][0-9]{3}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$/.test(value)&&Number.isFinite(healthTime(value))&&new Date(value).toISOString()===value;
+  function healthEligible(dep,app,service) {
+    return !!(dep?.active&&app&&service&&app.app_key===dep.app_key&&service.service_key===dep.service_key&&
+      ['active','proposed'].includes(app.lifecycle)&&['active','proposed'].includes(service.lifecycle));
+  }
+  function healthEditor(service) {
+    return {service_key:service,dependency:'',version:'',outcome:'',sync_mode:'unknown',error_code:'',cursor_age_seconds:'',observed_at:''};
+  }
+  function healthChange(editor,dependencies,versions,rows,apps,service,now=Date.now()) {
+    const d=dependencies.find(x=>healthDependencyKey(x)===editor?.dependency&&x.service_key===service?.service_key);
+    const app=d&&apps.find(a=>a.app_key===d.app_key);
+    const v=d&&versions.find(x=>x.service_key===d.service_key&&x.contract_key===d.contract_key&&x.version===editor.version);
+    if(!healthEligible(d,app,service)||!v||!['published','deprecated'].includes(v.lifecycle)||!versionNumber.test(v.version)||
+      ![d.app_key,d.service_key,d.contract_key].every(x=>versionKey.test(x)))
+      throw Error('Choose an active dependency and an exact published or deprecated version.');
+    const outcome=editor.outcome,mode=editor.sync_mode;
+    if(!healthOutcomes.includes(outcome)||!healthModes.includes(mode))throw Error('Select an actual observed result and sync mode.');
+    const error=outcome==='failure'?editor.error_code:null;
+    if(outcome==='failure'&&!healthErrors.includes(error))throw Error('Choose a sanitized error category for the failed attempt.');
+    const raw=outcome==='unavailable'?'':editor.cursor_age_seconds;
+    if(typeof raw!=='string'||(raw!==''&&(!/^(0|[1-9][0-9]{0,7})$/.test(raw)||Number(raw)>31536000)))throw Error('Cursor age must be blank or whole seconds from 0 to 31536000.');
+    const observed=editor.observed_at;
+    if(!healthDateText(observed)||!Number.isFinite(now)||healthTime(observed)>now)throw Error('Enter a valid observation time in UTC ISO format, not in the future.');
+    const report={app_key:d.app_key,service_key:d.service_key,contract_key:d.contract_key,version:v.version,
+      outcome,sync_mode:mode,error_code:error,cursor_age_seconds:raw===''?null:Number(raw),observed_at:observed};
+    const previous=rows.find(x=>x.service_key===d.service_key&&healthTargetKey(x)===healthTargetKey(report));
+    if(previous&&healthTime(observed)<=healthTime(previous.observed_at))throw Error('Observation must be newer than the latest saved observation for this version.');
+    if(previous&&(!Number.isInteger(previous.revision)||previous.revision<0||previous.revision>=2147483647))throw Error('Invalid saved observation revision. Refresh health.');
+    return {expected_revision:previous?previous.revision:null,report};
+  }
+  function validHealthRow(row,service,owner) {
+    if(!row||row.user_id!==owner||row.reported_by!==owner||row.service_key!==service||!['app_key','service_key','contract_key'].every(k=>typeof row[k]==='string'&&versionKey.test(row[k]))||
+      typeof row.version!=='string'||!versionNumber.test(row.version)||!Number.isInteger(row.revision)||row.revision<0||
+      !healthOutcomes.includes(row.outcome)||!healthModes.includes(row.sync_mode)||
+      !(row.error_code===null||healthErrors.includes(row.error_code))||
+      !(row.cursor_age_seconds===null||(Number.isInteger(row.cursor_age_seconds)&&row.cursor_age_seconds>=0&&row.cursor_age_seconds<=31536000)))return false;
+    const observed=healthTime(row.observed_at),reported=healthTime(row.reported_at),attempt=healthTime(row.last_attempt_at),success=healthTime(row.last_success_at);
+    if(!Number.isFinite(observed)||!Number.isFinite(reported)||observed>reported||
+      !(row.last_attempt_at===null||(Number.isFinite(attempt)&&attempt<=observed))||
+      !(row.last_success_at===null||(Number.isFinite(success)&&Number.isFinite(attempt)&&success<=attempt)))return false;
+    if(row.outcome==='success')return attempt===observed&&success===observed&&row.error_code===null;
+    if(row.outcome==='failure')return attempt===observed&&healthErrors.includes(row.error_code);
+    return row.error_code===null&&row.cursor_age_seconds===null;
+  }
+  function healthFailure(error) {
+    const code=String(error?.code||'');
+    if(['PGRST202','PGRST204','PGRST205','42P01','42703','42883'].includes(code))return {status:'unavailable',message:'Integration health registry is not deployed in this database yet.'};
+    if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))return {status:'error',message:'Health observation access denied for this account.'};
+    if(code==='40001'||code==='23505')return {status:'error',reconcile:true,message:'Saved observation changed. Cancel and refresh health before retrying.'};
+    if(['22023','22007','22008','22P02','23514'].includes(code))return {status:'error',message:'Observation rejected. Check result, UTC time, cursor age and error category. New observations must be later than the saved report and not in the future.'};
+    if(code==='55000')return {status:'error',message:'Health report target is inactive, retired or not published/deprecated. Cancel and refresh.'};
+    if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete health directory unavailable (250-record limit).'};
+    if(code==='AK_SCOPE')return {status:'error',message:'Health results could not be verified for this account and service.'};
+    return {status:'error',reconcile:true,message:'Health report was not confirmed. Cancel and refresh to reconcile saved state.'};
+  }
+  function healthAssessment(row,eligible,version,now=Date.now()) {
+    if(!eligible)return {status:'inactive',reason:'Dependency inactive or application/service retired or unavailable'};
+    if(!row)return {status:'unknown',reason:'No observation reported for this dependency'};
+    if(!version||!['published','deprecated'].includes(version.lifecycle))return {status:'unknown',reason:'Exact version evidence unavailable; historical observation only'};
+    const observed=healthTime(row.observed_at),received=healthTime(row.reported_at);
+    if(!Number.isFinite(now)||!Number.isFinite(observed)||!Number.isFinite(received)||observed>received||received>now)
+      return {status:'unknown',reason:'Observation time or device clock cannot be established'};
+    if(now-observed>=healthFreshMs)return {status:'stale',reason:'Observation is at least 24 hours old; current result unknown'};
+    if(row.outcome==='success')return {status:'reported success',reason:'Owner reported a successful attempt; not independently verified'};
+    if(row.outcome==='failure')return {status:'reported failure',reason:'Owner reported a failed attempt; not independently verified'};
+    return {status:'unavailable',reason:'Owner reported observation unavailable; no attempt inferred'};
+  }
+  function healthRows(dependencies,reports,versions,apps,service,query='',now=Date.now()) {
+    const rows=[];
+    for(const dep of dependencies) {
+      const app=apps.find(a=>a.app_key===dep.app_key),eligible=healthEligible(dep,app,service);
+      const saved=reports.filter(r=>r.service_key===dep.service_key&&healthDependencyKey(r)===healthDependencyKey(dep));
+      for(const r of saved.length?saved:[null]){
+        const v=r&&versions.find(x=>x.service_key===r.service_key&&x.contract_key===r.contract_key&&x.version===r.version);
+        const assessment=healthAssessment(r,eligible,v,now);
+        rows.push({app_key:dep.app_key,service_key:dep.service_key,contract_key:dep.contract_key,version:r?.version||'',
+          appLabel:app?.name||dep.app_key,versionLabel:r?'v'+r.version+(v?' · '+v.lifecycle:' · not discoverable'):'No observed version',
+          ...assessment,hasReport:!!r,outcomeLabel:r?.outcome||'Not reported',modeLabel:r?.sync_mode||'Not reported',
+          errorLabel:r?(r.error_code||'None reported'):'Not reported',
+          cursorLabel:r?.cursor_age_seconds==null?'Not reported':r.cursor_age_seconds+' seconds at observation',
+          observedLabel:time(r?.observed_at),receivedLabel:time(r?.reported_at),
+          attemptLabel:time(r?.last_attempt_at),successLabel:time(r?.last_success_at),reporterLabel:r?'Registry owner (manual observation)':'Not reported'});
+      }
+    }
+    return find(rows,query,['app_key','service_key','contract_key','version','status','outcomeLabel']);
+  }
+
   function adapter(factory) {
     if (typeof factory !== 'function') throw new Error('Registry factory required');
     return {
@@ -286,6 +380,26 @@
             ? 'Registered '+key+' as proposed metadata. No service access was granted.'
             : 'Key '+key+' is already registered. The existing entry was not changed.'};
         } catch (error) { return registrationFailure(error); }
+      },
+      async health(client,service,owner) {
+        if(!client||!service||!owner)return {...healthFailure({code:'28000'}),dependencies:[],reports:[],versions:[]};
+        try {
+          const api=factory(client,{owner});
+          const [dependencies,reports,versions]=await Promise.all([api.listDependencies(service),api.listHealth(service),api.listContractMetadata(service)]);
+          if(dependencies.some(d=>!validDependency(d,service))||reports.some(r=>!validHealthRow(r,service,owner)||
+            !dependencies.some(d=>healthDependencyKey(d)===healthDependencyKey(r))))throw {code:'AK_SCOPE'};
+          return {status:'ready',dependencies,reports,versions};
+        }catch(error){return {...healthFailure(error),dependencies:[],reports:[],versions:[]};}
+      },
+      async reportHealth(client,change,owner) {
+        if(!client||!owner)return healthFailure({code:'28000'});
+        try {
+          const data=await factory(client,{owner}).reportHealth(change),report=change.report;
+          const revision=change.expected_revision===null?0:change.expected_revision+1;
+          if(!data||data.revision!==revision||['app_key','service_key','contract_key','version','outcome'].some(k=>data[k]!==report[k]))
+            return healthFailure(null);
+          return {status:'ready',message:'Owner observation saved. This is not an independent service health check.'};
+        }catch(error){return healthFailure(error);}
       },
       async dependencies(client,service,owner) {
         if(!client||!service||!owner)return {...dependencyFailure({code:'28000'}),dependencies:[],versions:[],complete:false};
@@ -381,7 +495,7 @@
       }
     };
   }
-  const tabs = Object.freeze(['apps','services','library','manage','requests','dependencies']);
+  const tabs = Object.freeze(['apps','services','library','manage','requests','dependencies','health']);
   const find = (rows,query,fields) => {
     const term = String(query || '').trim().toLocaleLowerCase();
     return rows.filter(row => !term || fields.some(key => String(row[key] ?? '').toLocaleLowerCase().includes(term)));
@@ -420,7 +534,7 @@
       reviewerLabel:row.reviewed_by?'Registry owner':'Not recorded',deciderLabel:row.decided_by?'Registry owner':'Not recorded'
     }));
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, compareCandidate };
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, compareCandidate, healthDependencyKey, healthEligible, healthEditor, healthChange, healthFailure, healthAssessment, healthRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();
