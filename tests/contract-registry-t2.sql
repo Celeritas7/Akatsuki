@@ -42,7 +42,7 @@ begin
   perform public.akatsuki_contract_request_change('review',request_id_a,0,'{"note":"Review isolated contract only"}');
   perform public.akatsuki_contract_request_change('approve',request_id_a,1,'{"note":"Metadata only; no Solitro credential issued"}');
   if not exists(select 1 from public.akatsuki_contract_requests where request_id=request_id_a and status='approved' and revision=2
-      and requested_scopes=array['stations.read']::text[])
+      and requested_scopes='["stations.read"]'::jsonb)
     or before_version is distinct from (select to_jsonb(v) from public.akatsuki_contract_versions v where service_key='solitro' and contract_key='solitro-stations-v1' and version='1.0.0')
     or before_dep is distinct from (select to_jsonb(d) from public.akatsuki_contract_dependencies d where app_key='solitro-pilot')
     or not exists(select 1 from public.akatsuki_contract_version_text where service_key='solitro' and contract_key='solitro-stations-v1' and version='1.0.0'
