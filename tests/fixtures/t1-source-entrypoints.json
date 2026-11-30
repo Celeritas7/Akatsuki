@@ -1,0 +1,16 @@
+{
+  "chatak": {
+    "repository": "Celeritas7/Chatak",
+    "head": "f8826d7f799de16ce0e9474cba4a0f6a7f8aeb4a",
+    "path": "index.html",
+    "lines": "5290–5299",
+    "source": "      canRemindProduct: L.status==='ready' && !!this._session,\n      reminderError: S.reminderError || '',\n      remindProduct: async () => {\n        this.setState({reminderError:''});\n        try {\n          if(!window.AkatsukiBroadcastPanel)throw new Error('Reminder editor did not load. Reopen the app online.');\n          if(!this._taskPanel)this._taskPanel=window.AkatsukiBroadcastPanel(this._api.db,{app:'chatak',hideLauncher:true}).mount();\n          await this._taskPanel.openTask({sourceTaskId:'product:'+p.id,title:('Check price: '+p.name).slice(0,120),type:'check',category:'shopping',url:location.origin+location.pathname+'#home'});\n        }catch(e){this.setState({reminderError:String(e.message||e)});}\n      },"
+  },
+  "cost": {
+    "repository": "Celeritas7/Cost_management",
+    "head": "f0c03e7e1095b06fd2910ac8145f069214c91172",
+    "path": "js/app.jsx",
+    "lines": "7331–7337",
+    "source": "  const openTaskReminder=async(item)=>{\n    try{\n      if(!window.AkatsukiBroadcastPanel)throw new Error('Reminder editor did not load. Reopen online.');\n      if(!taskPanel.current)taskPanel.current=window.AkatsukiBroadcastPanel(supabase,{app:'cost',hideLauncher:true}).mount();\n      await taskPanel.current.openTask({sourceTaskId:'recurring:'+item.id,title:('Review expense: '+item.name).slice(0,120),type:'check',category:'expenses',url:location.origin+location.pathname,body:'Review this recurring expense in Cost. Completing the reminder does not create an expense entry.'});\n    }catch(e){setToast(e.message||String(e));}\n  };"
+  }
+}
