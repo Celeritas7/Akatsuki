@@ -73,6 +73,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
         data.akatsuki_contract_versions=Array.from({length:250},(_,i)=>({user_id:owner,service_key:'boundary-service',contract_key:'boundary-contract',
           version:'1.'+i+'.0',lifecycle:'published',specification_sha256:'c'.repeat(64),specification_text:JSON.stringify({operations:['content.read'],auth_modes:['user-jwt']}),revision:2}));
       };
+      window.fixtureBoundaryDeprecateLatest=()=>{
+        const latest=data.akatsuki_contract_versions.find(v=>v.service_key==='boundary-service'&&v.contract_key==='boundary-contract'&&v.version==='1.249.0');
+        if(!latest)throw Error('Missing boundary fixture');
+        latest.lifecycle='deprecated';latest.revision++;
+      };
       const targetEligible=(row)=>data.akatsuki_contract_apps.some(a=>a.user_id===owner&&a.app_key===row.app_key&&a.lifecycle!=='retired')&&
         data.akatsuki_contract_services.some(s=>s.user_id===owner&&s.service_key===row.service_key&&s.lifecycle!=='retired')&&
         data.akatsuki_contract_versions.some(v=>v.user_id===owner&&v.service_key===row.service_key&&v.contract_key===row.contract_key&&v.version===row.version&&v.lifecycle==='published');
@@ -1066,6 +1071,51 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await deps.getByText('250 matching dependency declaration(s).',{exact:true}).waitFor();
     assert.equal(await checks.count(),0);
     console.log('PASS R3A 320px: 250 summaries, zero closed detailed checks, one 250-check panel, complete impact, editor lock and refresh');
+
+    // Review 3 closure: changing search, focused checks, and impact must not
+    // reread the registry or lose other active dependent applications.
+    const closureWrites=await page.evaluate(()=>fixtureWrites.length);
+    const boundaryReadCount=()=>page.evaluate(()=>fixtureReads.filter(n=>n==='akatsuki_contract_dependencies'||n==='akatsuki_contract_version_text').length);
+    const closureReads=await boundaryReadCount();
+    await first.getByRole('button',{name:'Show 250 version checks'}).click();
+    await impact.getByLabel('Compare published or deprecated version').selectOption('boundary-contract@1.249.0');
+    const allCompatible='250 declared active dependent application(s); 0 need attention (degraded, incompatible or unknown).';
+    await impact.getByText(allCompatible,{exact:true}).waitFor();
+    await search.fill('boundary-249');
+    await deps.getByText('1 matching dependency declaration(s).',{exact:true}).waitFor();
+    assert.equal(await boundaryCards.count(),1);assert.equal(await checks.count(),0);
+    await impact.getByText(allCompatible,{exact:true}).waitFor();
+    await impact.getByText(/Boundary 0 \(boundary-0\).*compatible/).waitFor();
+    await last.getByRole('button',{name:'Show 250 version checks'}).click();
+    assert.equal(await checks.count(),250);
+    await search.fill('no-such-boundary-app');
+    await deps.getByText('0 matching dependency declaration(s).',{exact:true}).waitFor();
+    assert.equal(await boundaryCards.count(),0);assert.equal(await checks.count(),0);
+    await impact.getByText(allCompatible,{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Clear search',exact:true}).click();
+    await deps.getByText('250 matching dependency declaration(s).',{exact:true}).waitFor();
+    assert.equal(await checks.count(),0);assert.equal(await boundaryReadCount(),closureReads);
+    await first.getByRole('button',{name:'Show 250 version checks'}).click();
+    // A fresh read must replace the former lifecycle evidence even though
+    // the same version identity remains in the directory.
+    await page.evaluate(()=>window.fixtureBoundaryDeprecateLatest());
+    await deps.getByRole('button',{name:'Refresh dependencies'}).click();
+    await first.getByText('Suggested version: 1.248.0',{exact:true}).waitFor();
+    assert.equal(await checks.count(),0);
+    assert.equal(await deps.getByText('Suggested version: 1.248.0',{exact:true}).count(),250);
+    await first.getByRole('button',{name:'Show 250 version checks'}).click();
+    await first.getByText(/^v1\.249\.0 · incompatible — Deprecated/).waitFor();
+    await impact.getByLabel('Compare published or deprecated version').selectOption('boundary-contract@1.249.0');
+    await impact.getByText('250 declared active dependent application(s); 250 need attention (degraded, incompatible or unknown).',{exact:true}).waitFor();
+    await fits('Review 3 correction closure 320');
+    await depService.selectOption('');
+    await deps.getByText('Choose a registered service.',{exact:true}).waitFor();
+    assert.equal(await boundaryCards.count(),0);assert.equal(await checks.count(),0);
+    await depService.selectOption('boundary-service');
+    await first.getByText('Suggested version: 1.248.0',{exact:true}).waitFor();
+    assert.equal(await checks.count(),0);
+    assert.equal(await page.evaluate(()=>fixtureWrites.length),closureWrites);
+    console.log('PASS Review 3 closure: search-independent complete impact, no extra reads or writes on presentation, fresh lifecycle evidence, focused detail reset and service reselection');
     assert.deepEqual(errors,[]);
     console.log('PASS Review 2 integrated A2A→A2B→A2C: registered target, draft exclusion, successor publication, decisions, deprecation denial, unchanged registry metadata and partial-schema isolation');
     console.log('PASS A2C real runtime: published target selection, validation, missing RPC retry, review, approval, rejection, persisted records and mobile fit');

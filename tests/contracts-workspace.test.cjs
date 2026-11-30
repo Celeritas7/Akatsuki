@@ -811,3 +811,75 @@ test('R3A: scoped snapshot and focused checks cleared on service change, stale r
   c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
   clearTimeout(c._contractsQueued);assert.equal(c.state.dependencySnapshot,null);assert.equal(c.state.dependencyChecks.length,0);
 });
+
+test('Review 3 closure: independent 250 by 250 verdict oracle, maximum-size evidence and every individual check',()=>{
+  let parses=0,parsedBytes=0;
+  const module={exports:{}},json={parse(value){parses++;parsedBytes+=Buffer.byteLength(value);return JSON.parse(value)},stringify:JSON.stringify};
+  new vm.Script(fs.readFileSync('js/akatsuki-contracts-view.js','utf8')).runInNewContext({module,JSON:json});
+  const instrumented=module.exports;
+  const padded=(operations,auth_modes)=>{
+    const empty=JSON.stringify({operations,auth_modes,padding:''});
+    return JSON.stringify({operations,auth_modes,padding:'x'.repeat(32768-Buffer.byteLength(empty))});
+  };
+  // A permutation rather than ascending input: no lexical or insertion-order
+  // shortcut can supply the correct highest numeric recommendation.
+  const versions=Array.from({length:250},(_,index)=>{
+    const j=index*73%250,kind=j%5;
+    const ops=kind===4?[3]:kind===2?['progress.read_own']:kind===1?['content.read']:['content.read','progress.read_own'];
+    const modes=kind===3?['public']:['user-jwt'];
+    return candidate('1.'+j+'.0',ops,modes,{lifecycle:j%17===0?'deprecated':'published',specification_text:padded(ops,modes)});
+  });
+  const declarations=Array.from({length:250},(_,i)=>depRow({app_key:'app-'+i,min_version:'1.'+(i%10)+'.0',
+    max_version:'1.'+(240+i%11)+'.0',auth_mode:i%7===0?'public':'user-jwt',
+    optional_operations:i%3===0?[]:['progress.read_own']}));
+  const directory=declarations.map(d=>app(d.app_key)),target=service('one');
+  // Independent fixture oracle: integer interval, known fixture declarations,
+  // and explicit precedence; do not call the product's compareCandidate.
+  const expected=(i,j)=>{
+    if(j%17===0||j<i%10||j>=240+i%11)return 'incompatible';
+    const kind=j%5;
+    if(kind===4)return 'unknown';
+    const publicDep=i%7===0,publicVersion=kind===3;
+    if(publicDep!==publicVersion||kind===2)return 'incompatible';
+    if(kind===1&&i%3!==0)return 'degraded';
+    return 'compatible';
+  };
+  const snapshot=instrumented.createDependencySnapshot(declarations,versions,true,directory,target);
+  const summaries=snapshot.rows();
+  assert.equal(parses,250);assert.equal(parsedBytes,250*32768);
+  assert.equal(summaries.length,250);
+  let inspected=0;
+  for(let i=0;i<250;i++){
+    const summary=summaries[i],details=snapshot.details('app-'+i+'@lex');
+    assert.equal(summary.app_key,'app-'+i);
+    assert(!Object.hasOwn(summary,'checks'));assert.equal(summary.checkCount,250);
+    assert.equal(details.length,250);assert.equal(new Set(details.map(x=>x.version)).size,250);
+    let compatible=-1,degraded=-1,unknown=false;
+    for(let j=0;j<250;j++){
+      const status=expected(i,j);
+      if(status==='compatible')compatible=j;
+      if(status==='degraded')degraded=j;
+      if(status==='unknown')unknown=true;
+    }
+    const best=compatible>=0?compatible:degraded;
+    assert.equal(summary.status,compatible>=0?'compatible':degraded>=0?'degraded':unknown?'unknown':'incompatible');
+    assert.equal(summary.candidate,best<0?'':'1.'+best+'.0');
+    for(const check of details){
+      const j=Number(check.version.split('.')[1]);
+      assert.equal(check.status,expected(i,j),'app '+i+' version '+check.version);
+      assert(check.label.startsWith('v'+check.version+' · '+check.status+' — '));
+      inspected++;
+    }
+  }
+  assert.equal(inspected,62500);
+  assert.equal(snapshot.rows('app-249').length,1);
+  assert.equal(snapshot.rows('no-such-application').length,0);
+  for(const j of [238,245,249]){
+    const impact=snapshot.impact('lex@1.'+j+'.0');
+    assert.equal(impact.length,250);
+    impact.forEach((row,i)=>{assert.equal(row.app_key,'app-'+i);assert.equal(row.status,expected(i,j));});
+  }
+  assert.equal(parses,250,'all detail checks, search and impact must reuse the original evidence');
+  assert.equal(parsedBytes,8192000);
+  console.log('PASS Review 3 closure: 62,500 independently checked verdicts; 250 parses of 32 KiB text (8,192,000 bytes); zero eager detail arrays; complete unfiltered impact');
+});
