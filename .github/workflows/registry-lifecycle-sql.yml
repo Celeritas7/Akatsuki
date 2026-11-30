@@ -75,3 +75,61 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -v "pilot_spec=$(cat tests/fixtures/t2-solitro-stations.json)" -f tests/contract-registry-t2.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-sec2.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-sec2-f1.sql
+      - name: Verify exact B6A release bytes
+        run: node tools/verify-registry-release.cjs
+      - name: Prove atomic release rollback and fresh installation in a separate disposable database
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -d postgres -c 'create database akatsuki_b6a_fixture'
+          export PGDATABASE=akatsuki_b6a_fixture
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          create schema auth;
+          create function auth.uid() returns uuid language sql stable as $$
+            select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+          $$;
+          grant usage on schema auth to anon,authenticated;
+          create view public.akatsuki_contract_activity as select 1 as fixture_collision;
+          SQL
+          if psql -X -v ON_ERROR_STOP=1 -f sql/release/akatsuki-contract-registry-b6a.sql > /tmp/b6a-rollback.log 2>&1; then
+            echo 'Unexpected successful installation with late collision'; exit 1
+          fi
+          grep -F 'relation "akatsuki_contract_activity" already exists' /tmp/b6a-rollback.log
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          begin
+            if (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and left(c.relname,18)='akatsuki_contract_')<>1
+              or exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and left(p.proname,18)='akatsuki_contract_')
+              or (select fixture_collision from public.akatsuki_contract_activity)<>1
+            then raise exception 'Release was not rolled back or existing sentinel changed'; end if;
+            raise notice 'PASS B6A late DDL collision rolls back earlier registry changes';
+          end $$;
+          drop view public.akatsuki_contract_activity;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f sql/release/akatsuki-contract-registry-b6a.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare t record; n bigint;
+          begin
+            for t in select c.relname from pg_class c join pg_namespace ns on ns.oid=c.relnamespace
+              where ns.nspname='public' and left(c.relname,18)='akatsuki_contract_' and c.relkind='r'
+            loop
+              execute format('select count(*) from public.%I',t.relname) into n;
+              if n<>0 then raise exception 'Unexpected release data in %',t.relname; end if;
+            end loop;
+            raise notice 'PASS B6A fresh release contains no fixture or migrated user records';
+          end $$;
+          SQL
+          # Historical upgrade suite above remains unchanged; fresh release
+          # acceptance below does not require historical pre-migration seeds.
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a1a.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a1b.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a2b.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a2c.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-review-2-closure.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a3a.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-a3b.sql
+          psql -X -v ON_ERROR_STOP=1 -v "pilot_spec=$(cat tests/fixtures/t2-solitro-stations.json)" -f tests/contract-registry-t2.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-sec2.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-sec2-f1.sql

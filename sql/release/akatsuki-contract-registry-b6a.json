@@ -1,0 +1,98 @@
+{
+  "format": 1,
+  "baseline": "6063d32c1622ea36bd917c6e93036f48be4ac822",
+  "target": {
+    "name": "General_apps",
+    "project_ref": "wylxvmkcrexwfpjpbhyy",
+    "schema": "public",
+    "status": "repository-derived; hosted identity and state unverified"
+  },
+  "package_path": "sql/release/akatsuki-contract-registry-b6a.sql",
+  "sources": [
+    {
+      "path": "supabase/migrations/20261115073011_contract_registry_foundation.sql",
+      "git_blob_sha": "c0d8a123acd75b4350bac69265c66bac3aa74de1",
+      "sha256": "11cfd58900782e38c5d84f24f2dbcd6e1dc6e4c373e1d406cc761235c94b7775",
+      "outer_transaction_lines": null
+    },
+    {
+      "path": "supabase/migrations/20261115073735_contract_registry_registration.sql",
+      "git_blob_sha": "c0be56af12e03b39e649eb43c489d1e53cb24804",
+      "sha256": "924efbe04d7d95cf1e01e1123570c630a0fd9bb9043597f78d425f1dc066fd9d",
+      "outer_transaction_lines": null
+    },
+    {
+      "path": "supabase/migrations/20261129152500_contract_registry_lifecycle.sql",
+      "git_blob_sha": "1b246ca06f22e5db2c8ff1fafcb3512233063d9e",
+      "sha256": "c2072065dab707612da1462db60605cc136573e2553f78b2cbe8e28bb8aa2c5c",
+      "outer_transaction_lines": [
+        2,
+        146
+      ]
+    },
+    {
+      "path": "supabase/migrations/20261129153500_contract_registry_access_requests.sql",
+      "git_blob_sha": "997171004ec2810f412fe94bc94847e7f0a34fdc",
+      "sha256": "ef17ac44953d3b52da213c23d90b23d44024accd844ca03499de10260a4a5517",
+      "outer_transaction_lines": [
+        2,
+        175
+      ]
+    },
+    {
+      "path": "supabase/migrations/20261129161000_contract_registry_specification_integrity.sql",
+      "git_blob_sha": "0153331797ae07e35e4486aa30255042c3efd23d",
+      "sha256": "3527c2b6d7ecf3788f76c9056b68122d2722d8b0a32ee93a0d33864750b96404",
+      "outer_transaction_lines": [
+        3,
+        86
+      ]
+    },
+    {
+      "path": "supabase/migrations/20261129162800_contract_registry_request_validation.sql",
+      "git_blob_sha": "7a3c1d9490de92c0064664c73b930ef32dece5c8",
+      "sha256": "a66a4a293da6e04cc20b6879f6a9a3fc829185f75a69f3994063a11f6ebcad4d",
+      "outer_transaction_lines": [
+        4,
+        115
+      ]
+    },
+    {
+      "path": "supabase/migrations/20261129165000_contract_registry_dependencies.sql",
+      "git_blob_sha": "c3ff7b6bc5ae81e8bcd44410518f5531b7d9da28",
+      "sha256": "80612eb20a3990de16bbf8347ee6beab7df1174d6953fa6bb996fd1aee1c8b9c",
+      "outer_transaction_lines": [
+        2,
+        154
+      ]
+    },
+    {
+      "path": "supabase/migrations/20261130104100_contract_registry_health.sql",
+      "git_blob_sha": "24d978bcc11c08182c07dfc132528c27bffb170a",
+      "sha256": "dc430a460cff45a23d1bd6918e9c85eee3d14d3e902e25f365f1b74f98c1f45f",
+      "outer_transaction_lines": [
+        3,
+        182
+      ]
+    },
+    {
+      "path": "supabase/migrations/20261130110000_contract_registry_activity.sql",
+      "git_blob_sha": "ec2d4438e1c3dba60116479e7ec8411a7027fb47",
+      "sha256": "b888cb786921dfa065efc4f62981a5a9aeeed664e54f6988844cc1648e3bb7bd",
+      "outer_transaction_lines": [
+        3,
+        55
+      ]
+    },
+    {
+      "path": "sql/akatsuki_contract_registry_sec2_f1.sql",
+      "git_blob_sha": "f509d971978a06df6d5beac967b489876acab1a8",
+      "sha256": "95971a607a5f95d7a3e4b2690599cd9c76749c99ce10e046257fa0eae7d52e5e",
+      "outer_transaction_lines": [
+        4,
+        136
+      ]
+    }
+  ],
+  "package_sha256": "80b39a3a7f0bc6b2149f661c8a8dbed5a77394adbc116c163993210f3df4e1a6"
+}
