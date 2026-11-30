@@ -1,0 +1,72 @@
+{
+  "chatakFeed": {
+    "repo": "Celeritas7/Chatak",
+    "head": "f8826d7f799de16ce0e9474cba4a0f6a7f8aeb4a",
+    "path": "js/chatak-api.js",
+    "lines": [
+      23,
+      23
+    ],
+    "source": "if (typeof window !== 'undefined' && db && window.AkatsukiBroadcast) window.AkatsukiBroadcast(db, 'chatak').start();"
+  },
+  "chatakLogout": {
+    "repo": "Celeritas7/Chatak",
+    "head": "f8826d7f799de16ce0e9474cba4a0f6a7f8aeb4a",
+    "path": "index.html",
+    "lines": [
+      2580,
+      2587
+    ],
+    "source": "  async signOutLive() {\n    try { await this._api.signOut(); } catch (e) {}\n    this._live = null; this._d = null; this._session = null; this._role = null;\n    // The address stays prefilled — signing out is not a request to forget who you are.\n    let last = '';\n    try { last = localStorage.getItem('chatak.lastEmail') || ''; } catch (e) {}\n    this.setState({ live: { status: 'signin' }, authSent: false, authEmail: last, signOutAsking: false, screen: 'matrix', mx: null, mxOpen: null, mxDraft: {} });\n  }"
+  },
+  "costFeed": {
+    "repo": "Celeritas7/Cost_management",
+    "head": "f0c03e7e1095b06fd2910ac8145f069214c91172",
+    "path": "js/app.jsx",
+    "lines": [
+      11,
+      11
+    ],
+    "source": "if (window.AkatsukiBroadcast) window.AkatsukiBroadcast(supabase, 'cost').start();"
+  },
+  "costAuth": {
+    "repo": "Celeritas7/Cost_management",
+    "head": "f0c03e7e1095b06fd2910ac8145f069214c91172",
+    "path": "js/app.jsx",
+    "lines": [
+      9337,
+      9343
+    ],
+    "source": "    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {\n      if (!alive) return;\n      if (event === \"SIGNED_IN\") localStorage.setItem(SIGNED_IN_AT, String(Date.now()));\n      if (event === \"SIGNED_OUT\") { localStorage.removeItem(SIGNED_IN_AT); if (window.cm && window.cm.hubLoc) { window.cm.hubLoc.stop(); window.cm.hubLoc = null; } }\n      setSession(s || null);\n      setReady(true);\n    });"
+  },
+  "wfFeed": {
+    "repo": "Celeritas7/Weekly_focus",
+    "head": "fd7a14755dd241a185a5967658bb1dd976102be4",
+    "path": "js/weekly-focus-app.js",
+    "lines": [
+      3487,
+      3491
+    ],
+    "source": "  function startBroadcast() {\n    if (!sb || !window.AkatsukiBroadcast || window.__wfBroadcast) return;\n    try { window.AkatsukiBroadcast(sb, 'wf').start(); window.__wfBroadcast = true; }\n    catch (e) { console.warn('[wf] Reminder overlay could not start', e && e.message); }\n  }"
+  },
+  "wfAuth": {
+    "repo": "Celeritas7/Weekly_focus",
+    "head": "fd7a14755dd241a185a5967658bb1dd976102be4",
+    "path": "js/weekly-focus-app.js",
+    "lines": [
+      3508,
+      3518
+    ],
+    "source": "    var sub = sb.auth.onAuthStateChange(function (event, sess) {\n      session = sess || null;\n      var uidNow = session && session.user ? session.user.id : null;\n      if (event === \"SIGNED_OUT\" || (uidNow && lastUid && uidNow !== lastUid)) { if(taskReminderPanel){taskReminderPanel.unmount();taskReminderPanel=null;} resetBoardState(); ENTER = true; renderAll(); }   // v100\n      if (uidNow) { lastUid = uidNow; try { localStorage.setItem(\"wf2_last_uid\", uidNow); } catch (e) {} }\n      renderAuthUI(); updateCloudStatus();\n      var cm = $(\"cloudModal\"); if (cm && cm.classList.contains(\"open\")) cloudSetStatus(cloudSummary());\n      if ((event === \"SIGNED_IN\" || event === \"INITIAL_SESSION\") && syncReady()) Promise.resolve(initialSync()).then(akStart);\n      else if (event === \"TOKEN_REFRESHED\" && syncReady()) { if (!synced0) Promise.resolve(initialSync()).then(akStart); else flushOutbox(); }   // v105: an offline open with an expired token syncs here, once the token refreshes\n      else if (event === \"INITIAL_SESSION\" && !uidNow && !navigator.onLine && storedUid()) offlineLocalOpen();   // v105\n    });"
+  },
+  "wfEditor": {
+    "repo": "Celeritas7/Weekly_focus",
+    "head": "fd7a14755dd241a185a5967658bb1dd976102be4",
+    "path": "js/weekly-focus-app.js",
+    "lines": [
+      2053,
+      2064
+    ],
+    "source": "  var taskReminderPanel = null;\n  function reminderButton() { return '<button type=\"button\" data-act=\"subreminder\" title=\"Akatsuki reminder schedule and status\" aria-label=\"Akatsuki reminder schedule and status\" style=\"min-height:36px;padding:4px 8px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;cursor:pointer\">Reminder</button>'; }\n  async function openSubReminder(key, sid) {\n    try {\n      if(!sb || !session || !cloud.board) throw new Error('Sign in to your board before setting a reminder.');\n      if(!window.AkatsukiBroadcastPanel) throw new Error('Reminder editor did not load. Reopen online.');\n      var task=activeSubs(subs(key)).find(function(x){return x.id===sid;});\n      if(!task) throw new Error('This checklist item is no longer available.');\n      if(!taskReminderPanel)taskReminderPanel=window.AkatsukiBroadcastPanel(sb,{app:'wf',hideLauncher:true}).mount();\n      await taskReminderPanel.openTask({sourceTaskId:JSON.stringify([cloud.board,key,sid]),title:String(task.t||'Checklist task').slice(0,120),type:'do',category:'general',url:'https://celeritas7.github.io/Weekly_focus/',body:'Reminder for a Weekly Focus checklist item. Reminder completion is separate from the checklist checkbox.'});\n    }catch(error){toast(error.message||String(error));}\n  }"
+  }
+}
