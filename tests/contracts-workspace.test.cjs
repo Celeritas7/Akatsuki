@@ -663,3 +663,89 @@ test('A3B shared editor lock and pinned write remain isolated through account A-
   clearTimeout(c._contractsQueued);resolve({status:'ready',message:'stale observation'});await write;
   assert.equal(c.state.healthEditor,null);assert.equal(c.state.healthReports.length,0);assert.equal(c.state.healthMessage,'');assert.equal(reads,0);
 });
+
+const activityTable='akatsuki_contract_activity';
+const activityBase={user_id:owner,actor_id:owner,service_key:'one',contract_key:'lex',app_key:null,version:'1.0.0',request_id:null,
+  revision:2,category:'version',action:'publish',result:'published',event_key:'version:one:lex:1.0.0:2',
+  occurred_at_utc:'2026-11-30T10:00:00.123456Z',specification_sha256:'a'.repeat(64),min_version:null,max_version:null,observed_at_utc:null,sync_mode:null,error_code:null};
+const activityVersion=(overrides={})=>({...activityBase,...overrides});
+const activityRequest=(overrides={})=>({...activityBase,category:'request',app_key:'app-1',request_id:'aaaaaaaa-1111-4111-8111-111111111111',
+  event_key:'request:aaaaaaaa-1111-4111-8111-111111111111:2',action:'approve',result:'approved',specification_sha256:null,...overrides});
+const activityDependency=(overrides={})=>({...activityBase,category:'dependency',app_key:'app-1',version:null,revision:1,
+  event_key:'dependency:app-1:one:lex:1',action:'save',result:'inactive',specification_sha256:null,min_version:'1.5.0',max_version:'2.0.0',...overrides});
+const activityHealth=(overrides={})=>({...activityBase,category:'health',app_key:'app-1',revision:0,
+  event_key:'health:app-1:one:lex:1.0.0:0',action:'report',result:'failure',specification_sha256:null,
+  observed_at_utc:'2026-11-28T10:00:00.123000Z',sync_mode:'offline',error_code:'timeout',...overrides});
+test('A3C unified read verifies category/owner, stable UTC microsecond order, and bounded exact count',async()=>{
+  const a=view.adapter(Registry);
+  const data=[activityVersion({occurred_at_utc:'2026-11-30T10:00:00.123457Z'}),activityDependency(),activityHealth(),activityRequest()];
+  const c=fixture({[activityTable]:{data,count:4}});
+  const result=await a.activity(c,'one','',owner);
+  assert.equal(result.status,'ready');assert.equal(result.total,4);assert.deepEqual(result.events,data);
+  assert(c.calls.some(x=>x[0]===activityTable&&x[1]==='eq'&&x[2]==='user_id'&&x[3]===owner));
+  assert(c.calls.some(x=>x[0]===activityTable&&x[1]==='eq'&&x[2]==='service_key'&&x[3]==='one'));
+  assert.deepEqual(c.calls.filter(x=>x[1]==='order'),[[activityTable,'order','event_at',{ascending:false}],[activityTable,'order','event_key',{ascending:true}]]);
+  assert(c.calls.some(x=>x[1]==='limit'&&x[2]===100));
+  const healthOnly=fixture({[activityTable]:{data:[activityHealth()],count:1}});
+  assert.equal((await a.activity(healthOnly,'','health',owner)).status,'ready');
+  assert(healthOnly.calls.some(x=>x[1]==='eq'&&x[2]==='category'&&x[3]==='health'));
+  const many=Array.from({length:100},(_,i)=>activityVersion({revision:i+1,action:'save',result:'draft',event_key:'version:one:lex:1.0.0:'+(i+1)})).sort((a,b)=>a.event_key<b.event_key?-1:1);
+  const limited=await a.activity(fixture({[activityTable]:{data:many,count:156}}),'one','version',owner);
+  assert.equal(limited.status,'ready');assert.equal(limited.events.length,100);assert.equal(limited.total,156);
+  assert.equal((await a.activity(fixture({[activityTable]:{data:[],count:0}}),'','',owner)).status,'ready');
+});
+test('A3C fails closed on missing schema, incomplete count, malformed or cross-owner events and stale order',async()=>{
+  const a=view.adapter(Registry);
+  const load=(data,count=data.length,service='one',category='')=>a.activity(fixture({[activityTable]:{data,count}}),service,category,owner);
+  for(const rows of [
+    [activityVersion({user_id:'other'})],[activityVersion({actor_id:'other'})],[activityVersion({service_key:'two'})],
+    [activityVersion({occurred_at_utc:'2026-02-30T00:00:00.000000Z'})],[activityVersion({result:'draft'})],
+    [activityVersion({event_key:'bad'})],[activityVersion({specification_sha256:null})],
+    [activityRequest({revision:1})],[activityRequest({request_id:'bad'})],[activityDependency({min_version:'2.0.0'})],
+    [activityHealth({observed_at_utc:'2026-12-01T10:00:00.123000Z'})],[activityHealth({error_code:'secret stack'})],
+    [activityVersion(),activityVersion()],[activityVersion(),activityVersion({occurred_at_utc:'2026-11-30T10:00:00.123457Z',revision:3,event_key:'version:one:lex:1.0.0:3'})],
+    [activityRequest(),activityDependency()]
+  ]){
+    const r=await load(rows);assert.equal(r.status,'error');assert.deepEqual(r.events,[]);
+  }
+  for(const count of [null,2,101,-1])assert.equal((await load([activityVersion()],count)).status,'error');
+  assert.equal((await load([activityVersion()],1,'one','health')).status,'error');
+  assert.equal((await a.activity(fixture({[activityTable]:{error:{code:'PGRST205'}}}),'','',owner)).status,'unavailable');
+  assert.equal((await a.activity(fixture({[activityTable]:{error:{code:'42501'}}}),'','',owner)).status,'error');
+  assert.equal((await a.activity(fixture({}),'','',null)).status,'error');
+});
+test('A3C presents historical labels, distinct receipt/observation, recorded range/digest and no private fields',()=>{
+  const events=[activityVersion(),activityRequest({purpose:'private-purpose',decision_note:'private-note'}),
+    activityDependency({declaration:{secret:'not shown'}}),activityHealth({raw_error:'secret stack'})];
+  const rows=view.activityRows(events);
+  assert.equal(rows[0].title,'Version published');assert.equal(rows[0].occurredLabel,activityBase.occurred_at_utc);assert.equal(rows[0].digestLabel,'a'.repeat(64));
+  assert.match(rows[1].contextLabel,/no service access grant/);assert.equal(rows[1].requestLabel,events[1].request_id);
+  assert.equal(rows[2].rangeLabel,'1.5.0 inclusive → 2.0.0 exclusive');assert.match(rows[2].contextLabel,/not current compatibility/);
+  assert.equal(rows[3].observedLabel,events[3].observed_at_utc);assert.notEqual(rows[3].observedLabel,rows[3].occurredLabel);
+  assert.equal(rows[3].errorLabel,'timeout');assert.match(rows[3].contextLabel,/not independently verified current health/);
+  assert(!/private-purpose|private-note|not shown|secret stack/.test(JSON.stringify(rows)));
+  assert.equal(view.activityRows(events,' APPROVE ').length,1);
+  assert.equal(view.activityRows(events,'unknown search').length,0);
+});
+test('A3C activity reads ignore superseded filters, old account sessions and offline replies',async()=>{
+  const pending=[],connection={onLine:true};
+  const c=registrationLogic({activity:(_client,svc,cat,who)=>new Promise(resolve=>pending.push({svc,cat,who,resolve}))},{},connection);
+  c.registrationClient=()=>({});
+  Object.assign(c.state,{contractsTab:'activity',contractServices:[service('one'),service('two')]});
+  const ticket=c.accountTicket(),first=c.loadActivity('one','',ticket,c._activityEpoch);
+  const second=c.loadActivity('two','health',ticket,c._activityEpoch);
+  pending[1].resolve({status:'ready',events:[activityHealth({service_key:'two'})],total:1});await second;
+  pending[0].resolve({status:'ready',events:[activityVersion()],total:1});await first;
+  assert.equal(c.state.activityService,'two');assert.equal(c.state.activityCategory,'health');assert.equal(c.state.activityEvents[0].category,'health');
+  const offline=c.loadActivity('two','health',ticket,c._activityEpoch);
+  connection.onLine=false;c.registryConnectivityChanged();
+  pending[2].resolve({status:'ready',events:[activityHealth()],total:1});await offline;
+  assert.equal(c.state.activityEvents.length,0);
+  connection.onLine=true;
+  Object.assign(c.state,{contractsStatus:'ready',contractsDataOwner:owner,contractServices:[service('one')],contractsTab:'activity'});
+  const old=c.loadActivity('one','version',ticket,c._activityEpoch);
+  c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+  c._accountOwner=owner;++c._accountEpoch;c.state.session={user:{id:owner},access_token:'token-a2'};c.resetContracts(c.state.session);
+  clearTimeout(c._contractsQueued);pending[3].resolve({status:'ready',events:[activityVersion()],total:1});await old;
+  assert.equal(c.state.activityEvents.length,0);assert.equal(c.state.activityTotal,0);assert.equal(c.state.activityService,'');
+});
