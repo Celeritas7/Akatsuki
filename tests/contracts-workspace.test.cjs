@@ -750,9 +750,7 @@ test('A3C activity reads ignore superseded filters, old account sessions and off
   assert.equal(c.state.activityEvents.length,0);assert.equal(c.state.activityTotal,0);assert.equal(c.state.activityService,'');
 });
 
-test('Review 3: compatibility verdict and impact stay correct at the supported 250 by 250 directory boundary',()=>{
-  // Instrument parsing without prescribing the current inefficient strategy.
-  // A later bounded-render correction may reduce the observed work.
+test('R3A: one immutable snapshot, complete 250 by 250 recommendations, focused details and impact',()=>{
   let parses=0;
   const module={exports:{}},json={parse(value){parses++;return JSON.parse(value)},stringify:JSON.stringify};
   new vm.Script(fs.readFileSync('js/akatsuki-contracts-view.js','utf8')).runInNewContext({module,JSON:json});
@@ -760,12 +758,56 @@ test('Review 3: compatibility verdict and impact stay correct at the supported 2
   const deps=Array.from({length:250},(_,i)=>depRow({app_key:'app-'+i,max_version:'3.0.0'}));
   const directory=deps.map(d=>app(d.app_key));
   const versions=Array.from({length:250},(_,i)=>candidate('1.'+i+'.0'));
-  const assessments=instrumented.dependencyRows(deps,versions,true,directory,service('one'));
+  versions[249].specification_text='{"operations":[3],"auth_modes":["user-jwt"]}';
+  versions[248].specification_text=null;
+  versions[246].lifecycle='deprecated';
+  const snapshot=instrumented.createDependencySnapshot(deps,versions,true,directory,service('one'));
+  const assessments=snapshot.rows();
+  assert.equal(parses,249);
   assert.equal(assessments.length,250);
-  assert(assessments.every(row=>row.status==='compatible'&&row.candidate==='1.249.0'));
-  const parseCount=parses,detailCount=assessments.reduce((sum,row)=>sum+row.checks.length,0);
-  console.log('REVIEW 3 dependency directory boundary: '+parseCount+' specification parses and '+detailCount+' per-row version check entries in one presentation pass');
-  const impact=instrumented.dependencyImpact(deps,versions,'lex@1.249.0',true,directory,service('one'));
+  assert(assessments.every(row=>row.status==='compatible'&&row.candidate==='1.247.0'&&row.checkCount===250&&!Object.hasOwn(row,'checks')));
+  assert.equal(snapshot.rows('app-249').length,1);
+  const first=snapshot.details('app-0@lex'),last=snapshot.details('app-249@lex');
+  assert.equal(first.length,250);assert.equal(last.length,250);
+  assert.equal(first.find(x=>x.version==='1.249.0').status,'unknown');
+  assert.equal(first.find(x=>x.version==='1.248.0').status,'unknown');
+  assert.equal(first.find(x=>x.version==='1.246.0').status,'incompatible');
+  assert.equal(snapshot.details('unknown@lex').length,0);
+  const impact=snapshot.impact('lex@1.247.0');
   assert.equal(impact.length,250);assert(impact.every(row=>row.status==='compatible'));
-  assert.equal(instrumented.dependencyRows(deps,versions,false,directory,service('one')).filter(row=>row.status==='unknown').length,250);
+  assert(snapshot.impact('lex@1.249.0').every(row=>row.status==='unknown'));
+  assert.equal(parses,249,'search, details and impact must reuse evidence');
+  versions[247].lifecycle='deprecated';deps[0].required_operations.push('other.read');directory[0].lifecycle='retired';
+  assert.equal(snapshot.rows()[0].candidate,'1.247.0');
+  assert.equal(snapshot.details('app-0@lex').find(x=>x.version==='1.247.0').status,'compatible');
+  const refreshed=instrumented.createDependencySnapshot(deps,versions,true,directory,service('one'));
+  assert.equal(refreshed.rows()[0].status,'incompatible');assert.equal(refreshed.rows()[1].candidate,'1.245.0');
+  assert.equal(parses,498,'refresh prepares new evidence');
+  const missing=instrumented.createDependencySnapshot(deps,versions,false,directory,service('one'));
+  assert.equal(missing.rows().filter(row=>row.status==='unknown').length,249);
+  assert.equal(missing.details('app-1@lex').length,0);assert.equal(missing.impact('lex@1.245.0').length,0);
+  assert.equal(parses,498);
+  console.log('R3A 250 × 250: 249 parses (one absent text), zero eager detailed entries, all 250 impact rows and individual checks available');
+});
+test('R3A: scoped snapshot and focused checks cleared on service change, stale read, and account switch',async()=>{
+  const pending=[];
+  const c=registrationLogic({dependencies:(_client,key)=>new Promise(resolve=>pending.push({key,resolve}))});
+  c.registrationClient=()=>({});
+  Object.assign(c.state,{contractsTab:'dependencies',contractApps:[app('app-1')],contractServices:[service('one'),service('two')]});
+  const select=key=>c.selectDependencyService(key,c.accountTicket(),c._dependencyEpoch);
+  const result=key=>({status:'ready',complete:true,dependencies:[depRow({service_key:key})],versions:[candidate('1.0.0',undefined,undefined,{service_key:key})]});
+  const a=select('one');pending[0].resolve(result('one'));await a;
+  const old=c.state.dependencySnapshot,oldRow=old.rows()[0],oldTicket=c.accountTicket(),oldEpoch=c._dependencyEpoch;
+  c.toggleDependencyChecks(oldRow,oldTicket,oldEpoch);assert.equal(c.state.dependencyChecks.length,1);
+  const stale=select('one');assert.equal(c.state.dependencySnapshot,null);assert.equal(c.state.dependencyChecks.length,0);
+  const b=select('two');pending[2].resolve(result('two'));await b;
+  pending[1].resolve(result('one'));await stale;
+  assert.equal(c.state.dependencySnapshot.rows()[0].service_key,'two');
+  c.toggleDependencyChecks(oldRow,oldTicket,oldEpoch);assert.equal(c.state.dependencyChecks.length,0);
+  const current=c.state.dependencySnapshot.rows()[0];
+  c.toggleDependencyChecks(current,c.accountTicket(),c._dependencyEpoch);assert.equal(c.state.dependencyChecks.length,1);
+  c.openDependency(current,c.accountTicket(),c._dependencyEpoch);assert.equal(c.state.dependencyChecks.length,0);
+  c.toggleDependencyChecks(current,c.accountTicket(),c._dependencyEpoch);assert.equal(c.state.dependencyChecks.length,0);
+  c._accountOwner='owner-b';++c._accountEpoch;c.state.session={user:{id:'owner-b'},access_token:'token-b'};c.resetContracts(c.state.session);
+  clearTimeout(c._contractsQueued);assert.equal(c.state.dependencySnapshot,null);assert.equal(c.state.dependencyChecks.length,0);
 });

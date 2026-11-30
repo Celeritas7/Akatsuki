@@ -225,42 +225,95 @@
     const optional=dep.optional_operations.filter(x=>!evidence.operations.has(x));
     return optional.length?{status:'degraded',reason:'Missing optional: '+optional.join(', ')}:{status:'compatible',reason:'Declared range, required/optional operations and auth mode match'};
   }
-  function dependencyAssessment(dep,versions,complete,app,service) {
-    if(!dep.active)return {status:'inactive',reason:'Dependency disabled; declaration retained',candidate:'',checks:[]};
-    if(!app||!service)return {status:'unknown',reason:'Application or service evidence unavailable',candidate:'',checks:[]};
-    if(app.lifecycle==='retired'||service.lifecycle==='retired')return {status:'incompatible',reason:'Application or service retired',candidate:'',checks:[]};
-    if(!complete)return {status:'unknown',reason:'Complete exact contract evidence unavailable',candidate:'',checks:[]};
-    const checks=versions.filter(v=>v.service_key===dep.service_key&&v.contract_key===dep.contract_key)
-      .map(v=>({version:v.version,...compareCandidate(dep,v)}));
-    if(!checks.length)return {status:'unknown',reason:'No published/deprecated version evidence for this contract',candidate:'',checks};
-    const ordered=checks.filter(x=>versionNumber.test(x.version)).sort((a,b)=>compareVersions(b.version,a.version));
-    const best=ordered.find(x=>x.status==='compatible')||ordered.find(x=>x.status==='degraded');
-    if(best)return {...best,candidate:best.version,checks};
-    if(checks.some(x=>x.status==='unknown'))return {status:'unknown',reason:'No verified matching candidate; some evidence is incomplete',candidate:'',checks};
-    return {status:'incompatible',reason:'No currently published candidate meets the declared requirements',candidate:'',checks};
+  // Snapshot-local evidence: copy the fields used by comparison and keep the
+  // parsed sets private. Never reuse evidence by version number across reads.
+  function prepareVersions(versions,complete) {
+    const byContract=new Map(),byTarget=new Map();
+    if(complete)for(const source of versions){
+      const row=Object.freeze({service_key:source.service_key,contract_key:source.contract_key,
+        version:source.version,lifecycle:source.lifecycle});
+      const entry=Object.freeze({row,evidence:versionEvidence(source)});
+      const key=row.service_key+'@'+row.contract_key;
+      if(!byContract.has(key))byContract.set(key,[]);
+      byContract.get(key).push(entry);
+      byTarget.set(row.service_key+'@'+requestTarget(row),entry);
+    }
+    return {forDependency:dep=>byContract.get(dep.service_key+'@'+dep.contract_key)||[],
+      target:(service,target)=>byTarget.get(service+'@'+target)};
   }
-  function dependencyRows(rows,versions,complete,apps,service,query='') {
-    return find(rows,query,['app_key','service_key','contract_key','auth_mode','importance']).map(dep=>{
-      const app=apps.find(a=>a.app_key===dep.app_key);
-      const assessment=dependencyAssessment(dep,versions,complete,app,service);
-      return {...dep,...assessment,appLabel:app?.name||dep.app_key,
+  function assessPrepared(dep,entries,complete,app,service,includeChecks=false) {
+    const checks=[];
+    const unavailable=(status,reason)=>({status,reason,candidate:'',checkCount:0,checks});
+    if(!dep.active)return unavailable('inactive','Dependency disabled; declaration retained');
+    if(!app||!service)return unavailable('unknown','Application or service evidence unavailable');
+    if(app.lifecycle==='retired'||service.lifecycle==='retired')return unavailable('incompatible','Application or service retired');
+    if(!complete)return unavailable('unknown','Complete exact contract evidence unavailable');
+    if(!entries.length)return unavailable('unknown','No published/deprecated version evidence for this contract');
+    let compatible=null,degraded=null,unknown=false;
+    for(const {row,evidence} of entries){
+      const check={version:row.version,...compareCandidate(dep,row,evidence)};
+      if(includeChecks)checks.push(check);
+      if(check.status==='unknown')unknown=true;
+      if(!versionNumber.test(check.version))continue;
+      if(check.status==='compatible'&&(!compatible||compareVersions(check.version,compatible.version)>0))compatible=check;
+      if(check.status==='degraded'&&(!degraded||compareVersions(check.version,degraded.version)>0))degraded=check;
+    }
+    const best=compatible||degraded;
+    const summary=best?{...best,candidate:best.version}:unknown?
+      {status:'unknown',reason:'No verified matching candidate; some evidence is incomplete',candidate:''}:
+      {status:'incompatible',reason:'No currently published candidate meets the declared requirements',candidate:''};
+    return {...summary,checkCount:entries.length,checks};
+  }
+  function dependencyAssessment(dep,versions,complete,app,service) {
+    return assessPrepared(dep,prepareVersions(versions,complete).forDependency(dep),complete,app,service,true);
+  }
+  const dependencyIdentity=dep=>dep.app_key+'@'+dep.contract_key;
+  function impactPrepared(rows,entry,apps,service) {
+    if(!entry)return [];
+    const {row,evidence}=entry;
+    return rows.filter(d=>d.active&&d.contract_key===row.contract_key&&d.service_key===row.service_key).map(d=>{
+      const app=apps.get(d.app_key);
+      const assessed=!app||!service?{status:'unknown',reason:'Application or service evidence unavailable'}:
+        app.lifecycle==='retired'||service.lifecycle==='retired'?{status:'incompatible',reason:'Application or service retired'}:compareCandidate(d,row,evidence);
+      return {app_key:d.app_key,importance:d.importance,...assessed,label:(app?.name||d.app_key)+' ('+d.app_key+') · '+d.importance+' · '+assessed.status+' — '+assessed.reason};
+    });
+  }
+  function createDependencySnapshot(rows,versions,complete,apps,service) {
+    // These copies are private to one accepted service/account read. Searching,
+    // opening details, and unrelated renders do not reparse or reevaluate all rows.
+    const saved=rows.map(d=>Object.freeze({...d,required_operations:Object.freeze([...d.required_operations]),
+      optional_operations:Object.freeze([...d.optional_operations])}));
+    const appMap=new Map(apps.map(a=>[a.app_key,Object.freeze({name:a.name,lifecycle:a.lifecycle})]));
+    const targetService=service?Object.freeze({service_key:service.service_key,lifecycle:service.lifecycle}):null;
+    const prepared=prepareVersions(versions,complete);
+    const byIdentity=new Map(saved.map(d=>[dependencyIdentity(d),d]));
+    const summaries=saved.map(dep=>{
+      const app=appMap.get(dep.app_key);
+      const {checks,...assessment}=assessPrepared(dep,prepared.forDependency(dep),complete,app,targetService);
+      return Object.freeze({...dep,...assessment,appLabel:app?.name||dep.app_key,
         rangeLabel:dep.min_version+' inclusive → '+dep.max_version+' exclusive',
         requiredLabel:dep.required_operations.join(', '),optionalLabel:dep.optional_operations.join(', ')||'None',
         fallbackLabel:dep.offline_fallback?'Declared (not verified)':'Not declared',
-        candidateLabel:assessment.candidate||'None established',
-        checks:assessment.checks.map(x=>({...x,label:'v'+x.version+' · '+x.status+' — '+x.reason}))};
+        candidateLabel:assessment.candidate||'None established'});
+    });
+    return Object.freeze({
+      rows:(query='')=>find(summaries,query,['app_key','service_key','contract_key','auth_mode','importance']),
+      details:key=>{
+        const dep=byIdentity.get(key);
+        if(!dep)return [];
+        return assessPrepared(dep,prepared.forDependency(dep),complete,appMap.get(dep.app_key),targetService,true)
+          .checks.map(x=>({...x,label:'v'+x.version+' · '+x.status+' — '+x.reason}));
+      },
+      impact:target=>impactPrepared(saved,targetService&&target?prepared.target(targetService.service_key,target):null,appMap,targetService)
     });
   }
+  function dependencyRows(rows,versions,complete,apps,service,query='') {
+    return createDependencySnapshot(rows,versions,complete,apps,service).rows(query);
+  }
   function dependencyImpact(rows,versions,target,complete,apps,service) {
-    if(!complete||!target)return [];
-    const row=versions.find(v=>requestTarget(v)===target);
-    if(!row)return [];
-    return rows.filter(d=>d.active&&d.contract_key===row.contract_key&&d.service_key===row.service_key).map(d=>{
-      const app=apps.find(a=>a.app_key===d.app_key);
-      const assessed=!app||!service?{status:'unknown',reason:'Application or service evidence unavailable'}:
-        app.lifecycle==='retired'||service.lifecycle==='retired'?{status:'incompatible',reason:'Application or service retired'}:compareCandidate(d,row);
-      return {app_key:d.app_key,importance:d.importance,...assessed,label:(app?.name||d.app_key)+' ('+d.app_key+') · '+d.importance+' · '+assessed.status+' — '+assessed.reason};
-    });
+    if(!complete||!target||!service)return [];
+    const entry=prepareVersions(versions,complete).target(service.service_key,target);
+    return impactPrepared(rows,entry,new Map(apps.map(a=>[a.app_key,a])),service);
   }
   const healthOutcomes=['success','failure','unavailable'];
   const healthModes=['online','offline','unknown'];
@@ -622,7 +675,7 @@
       reviewerLabel:row.reviewed_by?'Registry owner':'Not recorded',deciderLabel:row.decided_by?'Registry owner':'Not recorded'
     }));
   }
-  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, compareCandidate, healthDependencyKey, healthEligible, healthEditor, healthChange, healthFailure, healthAssessment, healthRows, activityRows, activityFailure };
+  const api = { adapter, classify, tabs, applicationRows, serviceRows, versionRows, registrationMetadata, registrationFailure, versionChange, allowedVersionAction, lifecycleFailure, requestChange, requestFailure, requestTarget, requestRows, allowedRequestAction, compareVersions, dependencyChange, dependencyEditor, dependencyFailure, dependencyAssessment, dependencyRows, dependencyImpact, createDependencySnapshot, dependencyIdentity, compareCandidate, healthDependencyKey, healthEligible, healthEditor, healthChange, healthFailure, healthAssessment, healthRows, activityRows, activityFailure };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiContractsView = api;
 })();
