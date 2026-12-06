@@ -34,7 +34,14 @@
     .date-row label { min-width:0; }
     .date-row input { min-width:0; width:100%; box-sizing:border-box; }
     .schedule-summary { padding:14px; border:1px solid #644047; border-radius:12px; background:#21151b; line-height:1.55; font-size:14px; white-space:pre-line; }
-    .save-bar { position:sticky; bottom:0; padding:10px 0; background:#0f0b10; }
+    .save-bar { position:sticky; bottom:0; z-index:2; flex-shrink:0; padding:10px 0; background:#0f0b10; border-top:1px solid #3a2d33; }
+    .save-bar .msg { margin-top:6px; overflow-wrap:anywhere; }
+    button:disabled { opacity:.7; cursor:wait; }
+    .quick-times { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:8px 0; }
+    .quick-times button { padding:0 6px; }
+    .editor-options { border:1px solid #3a2d33; border-radius:10px; padding:12px; }
+    .editor-options > summary { cursor:pointer; font-size:14px; font-weight:600; }
+    .editor-options > div { display:flex; flex-direction:column; gap:12px; padding-top:12px; }
     .save-bar button { width:100%; min-height:48px; }
     textarea { min-height: 70px; resize: vertical; }
     button { font: inherit; font-size: 15px; font-weight: 600; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #3a2d33;
@@ -134,9 +141,10 @@
       const back = el('button', 'small', editor ? '← Back to folder' : '← All folders');
       back.onclick = () => navigate(editor ? folderId : null);
       if (folderId && !sourceTask) box.appendChild(back);
-      const head = el('div', 'head'); head.append(el('h2', null, editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || '📣 Broadcasts')));
+      const compact = !!(editor && sourceTask && app === 'wf');
+      const head = el('div', 'head'); head.append(el('h2', null, compact ? (editor.id ? 'Edit reminder' : 'Set reminder') : editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || '📣 Broadcasts')));
       const x = el('button', 'small x', 'Close'); x.onclick = close; head.appendChild(x); box.appendChild(head);
-      box.appendChild(el('div', 'muted', 'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
+      if(!compact) box.appendChild(el('div', 'muted', 'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
 
       const { data: list, error } = await supabase.from('akatsuki_broadcasts')
         .select('id,title,body,due_at,show_at,state,snoozes,done_at,done_by,push_note,category,repeat_days,timezone,task_id')
@@ -174,12 +182,17 @@
       const areas = (areaRows || []).map(a => ({ ...a, key: 'a:' + a.id, hub: ({ JP: 'jp', IN: 'in', HK: 'hk' })[String(a.country || '').toUpperCase()] || hubOf(a) }));
       if (editor) {
         const editing = editor;
-        if(sourceTask) box.appendChild(el('div','schedule-summary',`From ${app} · ${sourceTask.status || 'Not scheduled'}${sourceTask.last_result?' · Last result: '+sourceTask.last_result:''}. This reminder tracks your task; it does not record a purchase or expense for you.`));
+        if(compact) {
+          const labels={scheduled:'Scheduled',pending:'Due',snoozed:'Snoozed',paused:'Paused',waiting_for_conditions:'Waiting for conditions',done:'Completed',cancelled:'Cancelled',skipped:'Skipped'};
+          const status=labels[sourceTask.status] || (sourceTask.status ? 'See reminder history' : 'Not scheduled');
+          const last=sourceTask.last_result ? ' · Last result: '+(labels[sourceTask.last_result]||sourceTask.last_result) : '';
+          box.appendChild(el('div','muted','Weekly Focus · '+status+last));
+        } else if(sourceTask) box.appendChild(el('div','schedule-summary',`From ${app} · ${sourceTask.status || 'Not scheduled'}${sourceTask.last_result?' · Last result: '+sourceTask.last_result:''}. This reminder tracks your task; it does not record a purchase or expense for you.`));
         const condition = editing.conditions;
         // One request key survives retries until this form is successfully submitted.
         const requestId = crypto.randomUUID();
         const category = {value: folderId};
-        box.appendChild(el('div', 'muted', `Folder · ${CATEGORIES[folderId]}`));
+        if(!compact) box.appendChild(el('div', 'muted', `Folder · ${CATEGORIES[folderId]}`));
         const repeat = el('select'); repeat.setAttribute('aria-label','Repeat');
         for (const [value, label] of [['0','Once only'],['1','Every day'],['7','Every week'],['custom','Every N days']]) { const o = el('option', null, label); o.value = value; repeat.appendChild(o); }
         repeat.value = editing.repeat_days ? ([1,7].includes(editing.repeat_days) ? String(editing.repeat_days) : 'custom') : editing.kind === 'rule' ? '1' : '0';
@@ -211,9 +224,14 @@
         for(const [label,offset] of [['Today',0],['Tomorrow',1],['In 7 days',7]]) {
           const btn=el('button',null,label);btn.type='button';btn.onclick=()=>{const d=new Date();d.setDate(d.getDate()+offset);dateInput.value=localInput(d).slice(0,10);syncDate();};shortcuts.appendChild(btn);
         }
-        const inHour=el('button',null,'In 1 hour');inHour.type='button';inHour.onclick=()=>{const d=localInput(new Date(Date.now()+3600e3));dateInput.value=d.slice(0,10);timeInput.value=d.slice(11,16);syncDate();};shortcuts.appendChild(inHour);
+        const quick=el('div','quick-times');
+        for(const [label,minutes] of [['In 5 min',5],['In 10 min',10],['In 30 min',30],['In 1 hour',60],['In 3 hours',180]]) {
+          const btn=el('button',null,label);btn.type='button';btn.onclick=()=>{
+            const d=localInput(new Date(Date.now()+minutes*60e3));dateInput.value=d.slice(0,10);timeInput.value=d.slice(11,16);syncDate();
+          };quick.appendChild(btn);
+        }
         dateInput.addEventListener('input',syncDate);timeInput.addEventListener('input',syncDate);
-        lw.append(shortcuts,dateRow,el('div','muted',`Date and time use this device's timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`));
+        lw.append(quick,shortcuts,dateRow,el('div','muted',`Date and time use this device's timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`));
         // R062: when = a time, or arrival at a saved place
         const when = el('select'); [['time', 'At a time'], ['arrive', 'When I arrive at a place'], ['window', 'During a time window'], ['presence', 'At a place during a time window'], ['arrival_window', 'Arrive during a time window']].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; when.appendChild(o); });
         if (sourceTask || folderId !== 'general' || (editing.id && editing.kind !== 'arrival')) when.querySelector('option[value=arrive]').remove();
@@ -301,14 +319,23 @@
         };
         for(const control of [when,pl,hb,md,repeat,days,fromTime,toTime,...dayChoices]) {control.addEventListener('change',updateSummary);control.addEventListener('input',updateSummary);}
         w.addEventListener('input',updateSummary);
-        const addMsg = el('div', 'msg'); const add = el('button', 'primary', editing.id ? 'Save changes' : editing.kind === 'rule' ? 'Add rule' : 'Add task');
+        const saveLabel=compact?'Save reminder':editing.id?'Save changes':editing.kind==='rule'?'Add rule':'Add task';
+        const addMsg=el('div','msg');addMsg.setAttribute('role','status');addMsg.setAttribute('aria-live','polite');
+        const add=el('button','primary',saveLabel);add.type='button';
+        let locked=[];
+        const beginSave=()=>{
+          locked=[...box.querySelectorAll('button,input,textarea,select')].filter(control=>!control.disabled);
+          locked.forEach(control=>control.disabled=true);add.textContent='Saving…';
+          addMsg.className='msg';addMsg.textContent='Saving reminder…';box.setAttribute('aria-busy','true');
+        };
+        const endSave=()=>{locked.forEach(control=>control.disabled=false);locked=[];add.textContent=saveLabel;addMsg.textContent='';box.removeAttribute('aria-busy');};
         add.onclick = async () => {
-          if(!current())return;
+          if(!current()||add.disabled)return;
           addMsg.className = 'msg'; addMsg.textContent = '';
           if (!t.value.trim()) { addMsg.textContent = 'Give it a title.'; return; }
           if (when.value === 'arrive') {
             if (!pl.value) { addMsg.textContent = 'Pick a place.'; return; }
-            add.disabled = true;
+            beginSave();
             const isArea = pl.value.startsWith('a:'), id = pl.value.slice(2);
             let r;
             try {
@@ -318,15 +345,15 @@
                 : await supabase.rpc('akatsuki_broadcast_rule_add', {...args, p_app: app});
             } catch (error) { r = {error}; }
             if(!current())return;
-            add.disabled = false;
+            endSave();
             if (r.error) { addMsg.textContent = r.error.message; return; }
             navigate(folderId); return;
           }
           if (!w.value || Number.isNaN(new Date(w.value).getTime())) { addMsg.textContent = 'Choose a date and time.'; return; }
           if ((!editing.id || editing.kind === 'arrival') && new Date(w.value).getTime() < Date.now() - 60e3) { addMsg.textContent = 'That time has already passed — check the date.'; return; }
-          add.disabled = true;
           const interval = Number(repeat.value === 'custom' ? days.value : repeat.value);
-          if (!Number.isInteger(interval) || interval < (repeat.value === 'custom' ? 1 : 0) || interval > 3650) { add.disabled = false; addMsg.textContent = 'Choose an interval of 1–3650 days.'; return; }
+          if (!Number.isInteger(interval) || interval < (repeat.value === 'custom' ? 1 : 0) || interval > 3650) { addMsg.textContent = 'Choose an interval of 1–3650 days.'; return; }
+          beginSave();
           let error;
           try {
             const combined=['window','presence','arrival_window'].includes(when.value);
@@ -345,12 +372,25 @@
             } else ({ error } = await supabase.rpc('akatsuki_broadcast_create', { p_title: t.value, p_body: b.value || null, p_due_at: new Date(w.value).toISOString(), p_app: app, p_category: category.value, p_repeat_days: interval, p_timezone: zone, p_request_id: requestId }));
           } catch (e) { error = e; }
           if(!current())return;
-          add.disabled = false;
-          if (error) { addMsg.textContent = error.message; return; }
-          if(sourceTask) { close(); opts.onSaved?.(); } else navigate(folderId);
+          endSave();
+          if (error) { addMsg.textContent = error.message||String(error); return; }
+          if(compact) {
+            const confirmation=el('div','schedule-summary');confirmation.setAttribute('role','status');
+            confirmation.append(el('strong','ok','Reminder saved'),el('div',null,summary.textContent),el('div','muted','Your checklist completion is unchanged.'));
+            const finish=el('button','primary','Close');finish.type='button';finish.onclick=close;
+            // Invalidate the submitted form, including any detached Save button.
+            ++renderVersion;box.replaceChildren(el('h2',null,'Reminder saved'),confirmation,finish);finish.focus();
+            opts.onSaved?.();
+          } else if(sourceTask) { close(); opts.onSaved?.(); } else navigate(folderId);
         };
         const saveBar=el('div','save-bar');saveBar.append(add,addMsg);
-        box.append(lt,lb,lwhen,conversionHint,lhb,lpl,lmd,lw,fromLabel,toLabel,dayPresets,weekBox,conditionHint,lr,ld,recurrenceHint,summary,saveBar);showWhen();updateSummary();
+        if(compact) {
+          const advanced=el('details','editor-options');advanced.open=!!condition;
+          advanced.appendChild(el('summary',null,'Message and advanced scheduling'));
+          const fields=el('div');fields.append(lb,lwhen,conversionHint,lhb,lpl,lmd,fromLabel,toLabel,dayPresets,weekBox,conditionHint,recurrenceHint);advanced.appendChild(fields);
+          box.append(lt,lw,lr,ld,advanced,summary,saveBar);
+        } else box.append(lt,lb,lwhen,conversionHint,lhb,lpl,lmd,lw,fromLabel,toLabel,dayPresets,weekBox,conditionHint,lr,ld,recurrenceHint,summary,saveBar);
+        showWhen();updateSummary();
         return;
       }
 
@@ -484,7 +524,7 @@
       sourceTask=null;
       if (sheet) return;
       sheet = el('div', 'sheet'); sheet.appendChild(el('div', 'box'));
-      sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
+      sheet.addEventListener('click', (e) => { if (e.target === sheet && !sheet.querySelector('.box[aria-busy=true]')) close(); });
       folderId = null; editor = null; root.appendChild(sheet); render();
     }
     function close() { sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
