@@ -84,6 +84,15 @@
     }
     function unmount() { if (host) { host.remove(); host = null; root = null; } shownId = null; lock(false); }
 
+    function notifyChanged() {
+      if(!active()||typeof opts.onChanged!=='function')return;
+      // The write is already confirmed. A host presentation callback must not
+      // turn that success into a failed-save message or make it retryable.
+      const failed=e=>{if(opts.log!==false)console.warn('[ak broadcast] refresh notification failed',e?.message||e);};
+      try { Promise.resolve(opts.onChanged()).catch(failed); }
+      catch(e) { failed(e); }
+    }
+
     function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 
     function recordShown(list) {
@@ -187,7 +196,7 @@
         if(error)throw error;
         rows = rows.filter(r => r.id !== b.id);
         if (chan) chan.postMessage({ id: b.id });
-        busy = false; render(); read();
+        busy = false; render(); read();notifyChanged();
       } catch (e) {
         if(!current(g))return;
         busy = false;
