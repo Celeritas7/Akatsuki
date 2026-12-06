@@ -201,11 +201,11 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     assert.equal(saves().length,2);assert.equal(JSON.stringify(fixture.native),nativeBefore);
     // Akatsuki's real Today and panel account lifecycle (not a source wrapper).
     await summary.getByRole('button',{name:'＋ New reminder (General)',exact:true}).click();
-    await sheet(desktop).getByRole('button',{name:'Add task',exact:true}).waitFor();
+    await sheet(desktop).getByRole('button',{name:'Save reminder',exact:true}).waitFor();
     await sheet(desktop).getByLabel('Title',{exact:true}).fill('Private unsaved A draft');
     assert.equal(await desktop.evaluate(()=>window.fixtureSwitch('fixture-owner-a','TOKEN_REFRESHED')),1,'one active Hub Auth callback');
     assert.equal(await sheet(desktop).getByLabel('Title',{exact:true}).inputValue(),'Private unsaved A draft');
-    await sheet(desktop).getByRole('button',{name:'Add task',exact:true}).evaluate(el=>{window.fixtureOldSave=el;});
+    await sheet(desktop).getByRole('button',{name:'Save reminder',exact:true}).evaluate(el=>{window.fixtureOldSave=el;});
     const seed=async(owner,title,key)=>Tasks(fixture.client(owner,'seed'),'chatak').schedule({sourceTaskId:key,title,type:'check',category:'shopping',
       dueAt:new Date(fixture.now-1000).toISOString(),requestId:'seed-'+owner+'-'+key});
     const aId=await seed(A,'Owner A private reminder','product:a-private');

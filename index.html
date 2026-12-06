@@ -265,6 +265,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                     <p>{{ reminder.when }} · {{ reminder.repeatLabel }}</p>
                     <sc-if value="{{ reminder.body }}"><p style="white-space:pre-wrap">{{ reminder.body }}</p></sc-if>
                     <sc-if value="{{ reminder.sourceUrl }}"><a href="{{ reminder.sourceUrl }}" target="_blank" rel="noopener noreferrer">Open source</a></sc-if>
+                    <sc-if value="{{ reminder.canManage }}">
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                        <button type="button" class="aka-action" disabled="{{ reminder.actionsDisabled }}" onClick="{{ reminder.edit }}">Edit reminder</button>
+                        <sc-if value="{{ reminder.canReschedule }}"><button type="button" class="aka-action" disabled="{{ reminder.actionsDisabled }}" onClick="{{ reminder.reschedule }}">Reschedule</button></sc-if>
+                        <button type="button" class="aka-action" disabled="{{ reminder.actionsDisabled }}" onClick="{{ reminder.cancel }}">Cancel reminder</button>
+                      </div>
+                    </sc-if>
                   </article>
                 </sc-for>
                 <sc-if value="{{ reminderEmpty }}"><p class="aka-contract-note">No reminders match these filters.</p></sc-if>
@@ -1863,7 +1870,7 @@ class Component extends DCLogic {
   }
   ensureReminderPanel() {
     const ticket=this.accountTicket();if(!ticket||!this.sb||!window.AkatsukiBroadcastPanel)return null;
-    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',owner:ticket.owner,hideLauncher:true,isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{this.remindersChanged(ticket);}}).mount();
+    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',owner:ticket.owner,hideLauncher:true,reminderWorkspace:true,isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{this.remindersChanged(ticket);}}).mount();
     return this.bcPanel;
   }
   showReminderPanel(newTask=false) {
@@ -1871,6 +1878,12 @@ class Component extends DCLogic {
     if(panel) newTask ? panel.openNew() : panel.open();
   }
   showReminderSettings() {this.ensureReminderPanel()?.openSettings();}
+  openReminderAction(row,action,snapshot,ticket) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='reminders'||this.state.reminderStatus!=='ready'||navigator.onLine===false||
+      this.state.reminderSnapshot!==snapshot||snapshot?.owner!==ticket.owner||!snapshot.rows.includes(row)||row.status==='completed'||
+      !['edit','reschedule','cancel'].includes(action)||(action==='reschedule'&&row.status==='waiting_for_arrival'))return;
+    return this.ensureReminderPanel()?.openWorkspaceReminder(row,action);
+  }
   selectView(view) {
     if(!['today','reminders','channel','board','standing','hub','contracts'].includes(view)||view===this.state.view)return;
     if(this.state.view==='contracts'&&!this.registryMayNavigate())return;
@@ -3091,7 +3104,11 @@ class Component extends DCLogic {
     const reminderSnapshot=S.reminderSnapshot,reminderLoading=S.reminderStatus==='loading';
     const reminderReady=isReminders&&!!reminderTicket&&!!reminderReader&&reminderSnapshot?.owner===reminderTicket.owner&&
       reminderSnapshot.key===reminderReader.key(reminderFilters)&&['ready','loading'].includes(S.reminderStatus)&&navigator.onLine!==false;
-    const reminderRows=reminderReady?reminderSnapshot.rows:[];
+    const reminderRows=reminderReady?reminderSnapshot.rows.map(row=>({...row,canManage:row.status!=='completed',
+      canReschedule:row.status!=='completed'&&row.status!=='waiting_for_arrival',actionsDisabled:reminderLoading||!window.AkatsukiBroadcastPanel,
+      edit:()=>this.openReminderAction(row,'edit',reminderSnapshot,reminderTicket),
+      reschedule:()=>this.openReminderAction(row,'reschedule',reminderSnapshot,reminderTicket),
+      cancel:()=>this.openReminderAction(row,'cancel',reminderSnapshot,reminderTicket)})):[];
     const reminderSources=new Map();
     if(isReminders&&reminderReader){
       for(const key of ['akatsuki','wf','rm','chatak','cost','cal','sukkiri','travel','weather'])reminderSources.set(key,{key,label:reminderReader.appName(key)});
