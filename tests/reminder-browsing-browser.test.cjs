@@ -28,7 +28,7 @@ function installClient(){
         occurrence_id:key+'-active-'+account,next_show_at:time};
       status.push(task);
       occurrences.push({id:task.occurrence_id,user_id:account,task_id:task.id,title,body:'Fixture detail for '+title,
-        category,repeat_days:repeat,state:state==='paused'?'paused':'scheduled',due_at:time,show_at:time});
+        category,repeat_days:repeat,state:state==='paused'?'paused':'scheduled',due_at:time,show_at:time,timezone:'Asia/Tokyo',rule_id:null,updated_at:'2026-12-07T03:00:00Z'});
       return task;
     };
     const recurring=add('repeat',account==='owner-a'?'Weekly review — next occurrence':'Other account — next occurrence',
@@ -323,5 +323,43 @@ test('UX2 slow, offline and retired-account list reads keep navigation responsiv
     assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
     assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
     await context.close();
+  }finally{await browser.close();}
+});
+
+// UX3 uses the actual UI and shared editor; opening actions is read-only.
+test('UX3 active row actions open the exact saved reminder and completed history remains read-only',{timeout:60000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    for(const width of [390,1200]){
+      const {context,page,list,title,view,errors,transports}=await fixturePage(browser,width);
+      const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+      await overview.getByRole('button',{name:'Open Upcoming reminders',exact:true}).click();
+      await title('Weekly review — next occurrence').waitFor();
+      const row=list.getByRole('article').filter({has:page.getByRole('heading',{name:'Weekly review — next occurrence',exact:true})});
+      const sheet=page.locator('[data-akatsuki-broadcast-panel] .box');
+      await row.getByRole('button',{name:'Edit reminder',exact:true}).click();
+      await sheet.getByRole('heading',{name:'Edit reminder',exact:true}).waitFor();
+      await sheet.getByRole('button',{name:'Save reminder',exact:true}).waitFor();
+      assert.equal(await sheet.getByLabel('Title',{exact:true}).inputValue(),'Weekly review — next occurrence');
+      assert.equal(await sheet.getByLabel('Repeat',{exact:true}).inputValue(),'7');
+      assert.match(await sheet.innerText(),/Weekly Focus/);
+      await sheet.getByRole('button',{name:'Close',exact:true}).click();
+      await row.getByRole('button',{name:'Reschedule',exact:true}).click();
+      await sheet.getByRole('heading',{name:'Reschedule reminder',exact:true}).waitFor();
+      await sheet.getByRole('button',{name:'In 10 min',exact:true}).waitFor();
+      await sheet.getByRole('button',{name:'Close',exact:true}).click();
+      await row.getByRole('button',{name:'Cancel reminder',exact:true}).click();
+      await sheet.getByRole('button',{name:'Confirm cancellation',exact:true}).waitFor();
+      assert.match(await sheet.innerText(),/Weekly review — next occurrence/);
+      await sheet.getByRole('button',{name:'Close',exact:true}).click();
+      await view('Completed');
+      await title('Weekly review — completed occurrence').waitFor();
+      assert.equal(await list.getByRole('button',{name:'Edit reminder',exact:true}).count(),0);
+      assert.equal(await list.getByRole('button',{name:'Cancel reminder',exact:true}).count(),0);
+      assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+      assert.deepEqual(transports,[]);
+      assert.deepEqual(errors,[]);
+      await context.close();
+    }
   }finally{await browser.close();}
 });

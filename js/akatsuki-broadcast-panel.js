@@ -87,8 +87,10 @@
     const app = opts.app || 'akatsuki';
     let host = null, root = null, sheet = null;
     let folderId = null, editor = null, renderVersion = 0, sourceTask = null, settingsMode = false;
+    let workspaceTarget=null,workspaceRead=null;
+    const workspace=opts.reminderWorkspace===true&&app==='akatsuki'&&!!opts.owner;
     const active=()=>typeof opts.isCurrent!=='function'||opts.isCurrent();
-    function navigate(folder, form = null) { if(!active()||!sheet)return;settingsMode=false;folderId=folder;editor=form;render(); }
+    function navigate(folder, form = null) { if(!active()||!sheet)return;abortWorkspaceRead();settingsMode=false;folderId=folder;editor=form;render(); }
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
     async function pushState() {
@@ -211,6 +213,117 @@
       }
     }
 
+    // A direct action uses the existing occurrence/rule identity, not a reconstructed source task.
+    // Only the Akatsuki host opts in. A new owner or a closed sheet retires every pending read.
+    function abortWorkspaceRead(){if(workspaceRead)workspaceRead.abort();workspaceRead=null;}
+    async function workspaceReads(current,run){
+      abortWorkspaceRead();
+      const controller=new AbortController();workspaceRead=controller;
+      let timer;
+      const stop=new Promise((_,reject)=>{
+        controller.signal.addEventListener('abort',()=>reject(Error('Reminder read cancelled.')),{once:true});
+        timer=setTimeout(()=>{reject(Error('Reminder read timed out. Close and reopen to retry.'));controller.abort();},15000);
+      });
+      const read=async query=>{
+        if(!current()||controller.signal.aborted)throw Error('Reminder read cancelled.');
+        if(typeof query.abortSignal==='function')query=query.abortSignal(controller.signal);
+        const result=await query;
+        if(!current()||controller.signal.aborted)throw Error('Reminder read cancelled.');
+        if(result?.error)throw result.error;
+        if(!result||!('data' in result))throw Error('Reminder read could not be verified.');
+        return result.data;
+      };
+      try{return await Promise.race([run(read),stop]);}
+      finally{clearTimeout(timer);if(workspaceRead===controller)workspaceRead=null;}
+    }
+    const activeStatuses=['scheduled','pending','snoozed','paused','waiting_for_conditions','waiting_for_arrival'];
+    const changed=()=>Error('This reminder changed or is unavailable. Close, refresh and reopen it.');
+    const sameTime=(a,b)=>typeof a==='string'&&typeof b==='string'&&Number.isFinite(Date.parse(a))&&Date.parse(a)===Date.parse(b);
+    function revision(row,condition){
+      return JSON.stringify([row.id,row.user_id,row.task_id,row.updated_at,row.title,row.body,row.state,row.due_at,row.show_at,
+        row.repeat_days,row.category,row.timezone,row.rule_id,row.place_id,row.area_id,row.mode,
+        condition&&[condition.task_id,condition.user_id,condition.updated_at,condition.mode,condition.place_id,condition.area_id,
+          condition.window_start,condition.window_end,condition.weekdays,condition.timezone]]);
+    }
+    async function workspaceTargetRead(seed,current,verifyList){
+      return workspaceReads(current,async read=>{
+        const owner=opts.owner;
+        const status=await read(supabase.from('akatsuki_task_status').select('id,user_id,source_app,source_task_id,display_title,status,occurrence_id')
+          .eq('user_id',owner).eq('id',seed.taskId).maybeSingle());
+        if(!status||status.id!==seed.taskId||status.user_id!==owner||status.source_app!==seed.source||status.source_task_id!==seed.sourceTaskId||
+          !activeStatuses.includes(status.status)||status.status!==seed.status)throw changed();
+        if(seed.status==='waiting_for_arrival'){
+          const row=await read(supabase.from('akatsuki_broadcast_rules').select('id,user_id,task_id,title,body,place_id,area_id,mode,state,updated_at')
+            .eq('user_id',owner).eq('task_id',seed.taskId).eq('state','active').maybeSingle());
+          if(!row?.id||row.user_id!==owner||row.task_id!==seed.taskId||row.state!=='active'||typeof row.title!=='string'||!row.updated_at||
+            !['once','daily_first'].includes(row.mode)||(!row.place_id===!row.area_id))throw changed();
+          return {row:{...row,kind:'arrival'},condition:null,signature:revision(row,null)};
+        }
+        if(status.occurrence_id!==seed.id)throw changed();
+        const row=await read(supabase.from('akatsuki_broadcasts').select('id,user_id,task_id,title,body,category,state,due_at,show_at,repeat_days,timezone,rule_id,updated_at')
+          .eq('user_id',owner).eq('task_id',seed.taskId).eq('id',seed.id).maybeSingle());
+        if(!row||row.id!==seed.id||row.user_id!==owner||row.task_id!==seed.taskId||!row.updated_at||
+          row.state!==(seed.status==='paused'?'paused':'scheduled')||!Object.hasOwn(CATEGORIES,row.category)||
+          typeof row.title!=='string'||!sameTime(row.due_at,row.due_at)||!sameTime(row.show_at,row.show_at)||
+          !Number.isInteger(row.repeat_days)||row.repeat_days<0||row.repeat_days>3650||
+          (verifyList&&(row.title!==seed.title||row.category!==seed.category||String(row.body||'')!==seed.body||
+            !sameTime(row.show_at,seed.showAt)||!sameTime(row.due_at,seed.dueAt)||row.repeat_days!==seed.repeatDays)))throw changed();
+        const condition=await read(supabase.from('akatsuki_task_conditions').select('user_id,task_id,mode,place_id,area_id,window_start,window_end,weekdays,timezone,updated_at')
+          .eq('user_id',owner).eq('task_id',seed.taskId).maybeSingle());
+        if(condition&&(condition.user_id!==owner||condition.task_id!==seed.taskId||!condition.updated_at||
+          !['time','presence','arrival'].includes(condition.mode)||!Array.isArray(condition.weekdays)))throw changed();
+        return {row:{...row,conditions:condition,kind:row.repeat_days?'rule':'task'},condition,signature:revision(row,condition)};
+      });
+    }
+    async function verifyWorkspaceTarget(current){
+      if(!current()||navigator.onLine===false)throw Error('Offline or reminder editor closed. Reconnect to continue.');
+      if(!workspaceTarget)return;
+      const target=workspaceTarget,latest=await workspaceTargetRead(target.seed,current,false);
+      if(!current()||workspaceTarget!==target||latest.signature!==target.signature)throw changed();
+      if(navigator.onLine===false)throw Error('Offline — reconnect before saving.');
+    }
+    function savedConfirmation(box,summary,wasSource=false){
+      const confirmation=el('div','schedule-summary');confirmation.setAttribute('role','status');
+      confirmation.append(el('strong','ok','Reminder saved'),el('div',null,summary),
+        el('div','muted',wasSource?'Your checklist completion is unchanged.':'The originating task and completed reminder history are unchanged.'));
+      const finish=el('button','primary','Close');finish.type='button';finish.onclick=close;
+      ++renderVersion;box.replaceChildren(el('h2',null,'Reminder saved'),confirmation,finish);finish.focus();
+      // An optional observer must not turn an already confirmed write into a retry.
+      try{opts.onSaved?.();}catch{}
+    }
+    function renderCancel(target,current,box){
+      box.replaceChildren(el('h2',null,'Cancel reminder'),el('p',null,target.row.title),
+        el('div','muted',target.row.kind==='arrival'?'Stop this arrival rule. Existing reminder occurrences and completed history are retained.':
+          'Cancel this reminder and stop its future repeats. Completed history and the originating task are retained.'+(target.row.rule_id?' The separate arrival rule is not cancelled.':'')));
+      const message=el('div','msg');message.setAttribute('role','status');
+      const confirmButton=el('button','primary','Confirm cancellation'),back=el('button','small','Close');back.onclick=close;
+      box.append(confirmButton,back,message);
+      confirmButton.onclick=async()=>{
+        if(!current()||confirmButton.disabled)return;
+        if(navigator.onLine===false){message.textContent='Offline — reconnect before cancelling.';return;}
+        confirmButton.disabled=back.disabled=true;box.setAttribute('aria-busy','true');message.textContent='Cancelling reminder…';
+        let dispatched=false;
+        try{
+          await verifyWorkspaceTarget(current);
+          if(!current())return;
+          if(navigator.onLine===false)throw Error('Offline — reconnect before cancelling.');
+          dispatched=true;
+          const isArrival=target.row.kind==='arrival',table=isArrival?'akatsuki_broadcast_rules':'akatsuki_broadcasts';
+          const {error}=await supabase.rpc(isArrival?'akatsuki_broadcast_rule_cancel':'akatsuki_broadcast_manage',
+            isArrival?{p_id:target.row.id}:{p_id:target.row.id,p_action:'delete'});
+          if(!current())return;if(error)throw error;
+          const saved=await workspaceReads(current,read=>read(supabase.from(table).select('id,user_id,task_id,state')
+            .eq('user_id',opts.owner).eq('id',target.row.id).eq('task_id',target.row.task_id).maybeSingle()));
+          if(!current())return;
+          if(!saved||saved.id!==target.row.id||saved.user_id!==opts.owner||saved.task_id!==target.row.task_id||saved.state!=='cancelled')
+            throw Error('Cancellation could not be confirmed.');
+          ++renderVersion;box.removeAttribute('aria-busy');box.replaceChildren(el('h2',null,'Reminder cancelled'),el('div','muted','Completed history and the originating task are unchanged.'));
+          const finish=el('button','primary','Close');finish.onclick=close;box.appendChild(finish);finish.focus();
+          try{opts.onSaved?.();}catch{}
+        }catch(e){if(current())message.textContent=dispatched?'Cancellation not confirmed. Close and refresh before attempting it again.':(e.message||String(e));}
+        finally{if(current()){box.removeAttribute('aria-busy');back.disabled=false;confirmButton.disabled=dispatched;}}
+      };
+    }
     async function render() {
       if(!active()||!sheet)return;
       const version = ++renderVersion;
@@ -218,58 +331,73 @@
       const current=()=>active()&&sheet&&version===renderVersion;
       const back = el('button', 'small', editor ? '← Back to folder' : '← All folders');
       back.onclick = () => navigate(editor ? folderId : null);
-      if (folderId && !sourceTask) box.appendChild(back);
+      if (folderId && !sourceTask && !(workspace&&editor)) box.appendChild(back);
       // Roadmap mirrors also use source_app=wf. Only an explicitly updated host
       // opts into the new editor contract; historical and mirror callers retain
       // their existing labels and close-on-success behavior.
-      const compact = !!(editor && sourceTask && app === 'wf' && opts.compactReminderEditor === true);
-      const head = el('div', 'head'); head.append(el('h2', null, settingsMode ? 'Reminder settings' : compact ? (editor.id ? 'Edit reminder' : 'Set reminder') : editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || '📣 Broadcasts')));
+      const compact = !!(editor && ((sourceTask && app === 'wf' && opts.compactReminderEditor === true)||(workspace&&!sourceTask)));
+      const head = el('div', 'head'); head.append(el('h2', null, settingsMode ? 'Reminder settings' : compact ? (workspaceTarget?.action==='reschedule'?'Reschedule reminder':editor.id ? 'Edit reminder' : 'Set reminder') : editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || (workspace?'Reminder schedules':'📣 Broadcasts'))));
       const x = el('button', 'small x', 'Close'); x.onclick = close; head.appendChild(x); box.appendChild(head);
       if(settingsMode){await renderSettings(box,current);return;}
-      if(!compact) box.appendChild(el('div', 'muted', 'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
+      if(!compact) box.appendChild(el('div', 'muted', workspace?'A reminder appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.':'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
 
+      let sched=[];
+      if(!(workspace&&editor)){
       const { data: list, error } = await supabase.from('akatsuki_broadcasts')
         .select('id,title,body,due_at,show_at,state,snoozes,done_at,done_by,push_note,category,repeat_days,timezone,task_id')
         .in('state', ['scheduled', 'paused']).order('show_at');
       if (!current()) return;
       if (error) { box.appendChild(el('div', 'msg', error.message)); return; }
-      const sched = list || [];
+      sched = list || [];
       const conditionResult = await supabase.from('akatsuki_task_conditions').select('*');
       if (!current()) return;
       if (conditionResult.error) { box.appendChild(el('div','msg',conditionResult.error.message)); return; }
       const conditions = conditionResult.data || [];
       for (const row of sched) row.conditions = conditions.find(c => c.task_id === row.task_id) || null;
+      }
       if (!folderId) {
         const folders = el('div', 'folders');
         for (const [value, label] of Object.entries(CATEGORIES)) {
           const entries = sched.filter(r => (r.category || 'general') === value);
           const folder = el('button', 'folder'); folder.dataset.category = value;
           const pending = entries.filter(r => r.state === 'scheduled' && Date.parse(r.show_at) <= Date.now()).length;
-          folder.append(document.createTextNode(label), el('span', null, `${pending} pending · ${entries.length} tasks and rules`));
+          folder.append(document.createTextNode(label), el('span', null, `${pending} pending · ${entries.length} ${workspace?'reminders':'tasks and rules'}`));
           folder.onclick = () => navigate(value);
           folders.appendChild(folder);
         }
         box.appendChild(folders);
       } else if (!editor) {
         const actions = el('div', 'actions');
-        const task = el('button', 'primary', '+ Add task'); task.onclick = () => navigate(folderId, {kind:'task'});
-        const rule = el('button', 'primary', '+ Add rule'); rule.onclick = () => navigate(folderId, {kind:'rule'});
+        const task = el('button', 'primary', workspace?'+ New reminder':'+ Add task'); task.onclick = () => navigate(folderId, {kind:'task'});
+        const rule = el('button', 'primary', workspace?'+ Repeating reminder':'+ Add rule'); rule.onclick = () => navigate(folderId, {kind:'rule'});
         actions.append(task, rule); box.appendChild(actions);
       }
-      const { data: places } = await supabase.from('akatsuki_places').select('id,label,lat,lng,retired_at').is('retired_at', null).not('lat', 'is', null).order('ord', { nullsFirst: false });
-      if (!current()) return;
-      (places || []).forEach(p => { p.hub = hubOf(p); p.key = 'p:' + p.id; });
-      const { data: areaRows } = await supabase.from('akatsuki_areas').select('id,label,country,lat,lng,retired_at').is('retired_at', null).not('lat', 'is', null).order('label');
-      if (!current()) return;
+      let places,areaRows;
+      if(workspace&&editor){
+        try{
+          [places,areaRows]=await workspaceReads(current,read=>Promise.all([
+            read(supabase.from('akatsuki_places').select('id,user_id,label,lat,lng,retired_at').eq('user_id',opts.owner).is('retired_at',null).not('lat','is',null).order('ord',{nullsFirst:false})),
+            read(supabase.from('akatsuki_areas').select('id,user_id,label,country,lat,lng,retired_at').eq('user_id',opts.owner).is('retired_at',null).not('lat','is',null).order('label'))
+          ]));
+          if(!Array.isArray(places)||!Array.isArray(areaRows)||[...places,...areaRows].some(p=>p.user_id!==opts.owner))throw Error('Place options could not be verified.');
+        }catch(e){if(current())box.appendChild(el('div','msg','Reminder options unavailable. Close and reopen to retry.'));return;}
+      }else{
+        ({data:places}=await supabase.from('akatsuki_places').select('id,label,lat,lng,retired_at').is('retired_at',null).not('lat','is',null).order('ord',{nullsFirst:false}));
+        if(!current())return;
+        ({data:areaRows}=await supabase.from('akatsuki_areas').select('id,label,country,lat,lng,retired_at').is('retired_at',null).not('lat','is',null).order('label'));
+      }
+      if(!current())return;
+      (places || []).forEach(p=>{p.hub=hubOf(p);p.key='p:'+p.id;});
       const areas = (areaRows || []).map(a => ({ ...a, key: 'a:' + a.id, hub: ({ JP: 'jp', IN: 'in', HK: 'hk' })[String(a.country || '').toUpperCase()] || hubOf(a) }));
       if (editor) {
         const editing = editor;
-        if(compact) {
+        if(compact && sourceTask) {
           const labels={scheduled:'Scheduled',pending:'Due',snoozed:'Snoozed',paused:'Paused',waiting_for_conditions:'Waiting for conditions',done:'Completed',cancelled:'Cancelled',skipped:'Skipped'};
           const status=labels[sourceTask.status] || (sourceTask.status ? 'See reminder history' : 'Not scheduled');
           const last=sourceTask.last_result ? ' · Last result: '+(labels[sourceTask.last_result]||sourceTask.last_result) : '';
           box.appendChild(el('div','muted','Weekly Focus · '+status+last));
         } else if(sourceTask) box.appendChild(el('div','schedule-summary',`From ${app} · ${sourceTask.status || 'Not scheduled'}${sourceTask.last_result?' · Last result: '+sourceTask.last_result:''}. This reminder tracks your task; it does not record a purchase or expense for you.`));
+        if(workspace&&compact&&!sourceTask)box.appendChild(el('div','muted',(workspaceTarget?.seed.sourceName||'Akatsuki')+' · '+CATEGORIES[folderId]+(workspaceTarget?.action==='reschedule'?' · Change the scheduled date and time.':'')));
         const condition = editing.conditions;
         // One request key survives retries until this form is successfully submitted.
         const requestId = crypto.randomUUID();
@@ -413,6 +541,7 @@
         const endSave=()=>{locked.forEach(control=>control.disabled=false);locked=[];add.textContent=saveLabel;addMsg.textContent='';box.removeAttribute('aria-busy');};
         add.onclick = async () => {
           if(!current()||add.disabled)return;
+          if(workspace&&navigator.onLine===false){addMsg.textContent='Offline — reconnect before saving. Your reminder draft is retained.';return;}
           addMsg.className = 'msg'; addMsg.textContent = '';
           if (!t.value.trim()) { addMsg.textContent = 'Give it a title.'; return; }
           if (when.value === 'arrive') {
@@ -421,6 +550,8 @@
             const isArea = pl.value.startsWith('a:'), id = pl.value.slice(2);
             let r;
             try {
+              if(workspace)await verifyWorkspaceTarget(current);
+              if(!current())return;
               const args = { p_place_id: isArea ? null : id, p_area_id: isArea ? id : null, p_title: t.value, p_body: b.value || null, p_mode: md.value };
               r = editing.kind === 'arrival'
                 ? await supabase.rpc('akatsuki_broadcast_rule_edit', {...args, p_id: editing.id})
@@ -429,7 +560,7 @@
             if(!current())return;
             endSave();
             if (r.error) { addMsg.textContent = r.error.message; return; }
-            navigate(folderId); return;
+            if(workspace&&compact)savedConfirmation(box,summary.textContent);else navigate(folderId); return;
           }
           if (!w.value || Number.isNaN(new Date(w.value).getTime())) { addMsg.textContent = 'Choose a date and time.'; return; }
           if ((!editing.id || editing.kind === 'arrival') && new Date(w.value).getTime() < Date.now() - 60e3) { addMsg.textContent = 'That time has already passed — check the date.'; return; }
@@ -438,6 +569,8 @@
           beginSave();
           let error;
           try {
+            if(workspace)await verifyWorkspaceTarget(current);
+            if(!current())return;
             const combined=['window','presence','arrival_window'].includes(when.value);
             if (sourceTask || combined || condition) {
               const selectedDays=dayChoices.filter(x=>x.checked).map(x=>Number(x.value));
@@ -457,22 +590,18 @@
           endSave();
           if (error) { addMsg.textContent = error.message||String(error); return; }
           if(compact) {
-            const confirmation=el('div','schedule-summary');confirmation.setAttribute('role','status');
-            confirmation.append(el('strong','ok','Reminder saved'),el('div',null,summary.textContent),el('div','muted','Your checklist completion is unchanged.'));
-            const finish=el('button','primary','Close');finish.type='button';finish.onclick=close;
-            // Invalidate the submitted form, including any detached Save button.
-            ++renderVersion;box.replaceChildren(el('h2',null,'Reminder saved'),confirmation,finish);finish.focus();
-            opts.onSaved?.();
+            savedConfirmation(box,summary.textContent,!!sourceTask);
           } else if(sourceTask) { close(); opts.onSaved?.(); } else navigate(folderId);
         };
         const saveBar=el('div','save-bar');saveBar.append(add,addMsg);
         if(compact) {
-          const advanced=el('details','editor-options');advanced.open=!!condition;
+          const advanced=el('details','editor-options');advanced.open=!!condition||editing.kind==='arrival';
           advanced.appendChild(el('summary',null,'Message and advanced scheduling'));
           const fields=el('div');fields.append(lb,lwhen,conversionHint,lhb,lpl,lmd,fromLabel,toLabel,dayPresets,weekBox,conditionHint,recurrenceHint);advanced.appendChild(fields);
           box.append(lt,lw,lr,ld,advanced,summary,saveBar);
         } else box.append(lt,lb,lwhen,conversionHint,lhb,lpl,lmd,lw,fromLabel,toLabel,dayPresets,weekBox,conditionHint,lr,ld,recurrenceHint,summary,saveBar);
         showWhen();updateSummary();
+        if(workspaceTarget?.action==='reschedule')dateInput.focus();
         return;
       }
 
@@ -497,7 +626,7 @@
       }
 
       if (folderId) {
-      for (const [kind, label] of [['task', 'Tasks'], ['rule', 'Rules']]) {
+      for (const [kind, label] of [['task', workspace?'One-time reminders':'Tasks'], ['rule', workspace?'Repeating reminders':'Rules']]) {
         const grouped = sched.filter(r => (r.category || 'general') === folderId && (r.repeat_days > 0) === (kind === 'rule'));
         const folder = el('section', 'task-folder');
         folder.appendChild(el('h3', null, `${label} · ${grouped.length}`));
@@ -510,7 +639,7 @@
           const actions = el('div', 'actions');
           const edit = el('button', 'small', 'Edit'); edit.onclick = () => navigate(folderId, {...r, kind}); actions.appendChild(edit);
           const itemError = el('div', 'msg'); itemError.setAttribute('role', 'status');
-          for (const [action, label] of [[r.state === 'paused' ? 'resume' : 'pause', r.state === 'paused' ? 'Resume' : 'Pause'], ['delete', 'Delete']]) {
+          for (const [action, label] of [[r.state === 'paused' ? 'resume' : 'pause', r.state === 'paused' ? 'Resume' : 'Pause'], ['delete', workspace?'Cancel reminder':'Delete']]) {
             const control = el('button', 'small', label);
             control.onclick = async () => {
               if(!current()||(action==='delete'&&!confirm(`Delete "${r.title}" and stop its future reminders?`))||!current())return;
@@ -569,16 +698,16 @@
       await renderSettings(box,current);
     }
 
-    function open(settings=false) {
+    function open(settings=false,deferRender=false) {
       if(!active()||!root)return;
       sourceTask=null;
       if (sheet) return;
       settingsMode=settings===true;
       sheet = el('div', 'sheet'); sheet.appendChild(el('div', 'box'));
       sheet.addEventListener('click', (e) => { if (e.target === sheet && !sheet.querySelector('.box[aria-busy=true]')) close(); });
-      folderId = null; editor = null; root.appendChild(sheet); render();
+      folderId = null; editor = null; root.appendChild(sheet); if(!deferRender)render();
     }
-    function close() { sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
+    function close() { abortWorkspaceRead();workspaceTarget=null;sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
 
     return {
       mount(openFromHash=true) {
@@ -593,9 +722,28 @@
         if (openFromHash && location.hash === '#broadcast') open();
         return this;
       },
-      unmount() { ++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
+      unmount() { abortWorkspaceRead();workspaceTarget=null;++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
       openSettings() { if(!active()||sheet?.querySelector('.box[aria-busy=true]'))return;this.mount(false);if(sheet)close();open(true); },
-      openNew() { if(!active())return;this.mount();if(sheet)close();open();navigate('general',{kind:'task'}); },
+      openNew() {
+        if(!active()||sheet?.querySelector('.box[aria-busy=true]'))return;
+        if(workspace){this.mount(false);if(sheet)return;open(false,true);navigate('general',{kind:'task'});return;}
+        this.mount();if(sheet)close();open();navigate('general',{kind:'task'});
+      },
+      async openWorkspaceReminder(seed,action){
+        if(!workspace||!active()||sheet||navigator.onLine===false||!seed||!activeStatuses.includes(seed.status)||
+          !['edit','reschedule','cancel'].includes(action)||(action==='reschedule'&&seed.status==='waiting_for_arrival'))return;
+        this.mount(false);open(false,true);
+        const version=++renderVersion,box=sheet.querySelector('.box'),current=()=>active()&&!!sheet&&version===renderVersion;
+        const dismiss=el('button','small','Close');dismiss.onclick=close;
+        box.replaceChildren(el('div','muted','Loading reminder…'),dismiss);
+        try{
+          const target=await workspaceTargetRead(seed,current,true);
+          if(!current())return;
+          workspaceTarget={...target,seed:{...seed},action};
+          if(action==='cancel')renderCancel(workspaceTarget,current,box);
+          else navigate(target.row.category||'general',target.row);
+        }catch(e){if(current())box.replaceChildren(el('div','msg',e.message||String(e)),dismiss);}
+      },
       async openTask(seed) {
         if(!active())return;
         if(seed.sourceTaskId==null || !String(seed.sourceTaskId).trim()) throw new Error('Task ID required');

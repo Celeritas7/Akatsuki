@@ -250,8 +250,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     }
     await page.setViewportSize({width:390,height:844});
     await overview.getByRole('button',{name:/New reminder/}).click();
-    await page.getByText('Folder · General',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'Add task',exact:true}).waitFor();
+    await page.getByText('Akatsuki · General',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Save reminder',exact:true}).waitFor();
     await page.getByRole('button',{name:'Close',exact:true}).click();
     await overview.getByRole('button',{name:'Edit schedules',exact:true}).click();
     await page.getByRole('button',{name:/Shopping/}).waitFor();

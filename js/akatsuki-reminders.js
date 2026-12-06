@@ -121,7 +121,8 @@
       status,statusLabel:statuses.find(s=>s.key===status).label,when,
       repeatLabel:status==='waiting_for_arrival'?'Arrival reminder':occurrence.repeat_days===0?'Once':
         occurrence.repeat_days===1?'Repeats daily':occurrence.repeat_days===7?'Repeats weekly':'Repeats every '+occurrence.repeat_days+' days',
-      sourceTaskId:task.source_task_id,sourceUrl:safeUrl(task.source_url)};
+      sourceTaskId:task.source_task_id,sourceUrl:safeUrl(task.source_url),
+      showAt:occurrence?.show_at||null,dueAt:occurrence?.due_at||null,repeatDays:occurrence?.repeat_days??null};
   }
   async function completed(client,owner,f,start,end,signal,fmt){
     let query=client.from('akatsuki_broadcasts')
