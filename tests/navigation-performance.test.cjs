@@ -85,8 +85,8 @@ test('rapid section switching shares one reminder read pair and navigation remai
 test('navigation revalidates recent summaries for changes in source apps; explicit refresh shares that read',async()=>{
   const f=fixture(),initial=f.app.loadToday();await settle();f.finish();await initial;
   const snapshot=f.app.state.today;f.timer.advance(30000);
-  f.app.selectView('board');f.app.selectView('reminders');await settle();
-  assert.equal(f.sb.reads.length,4,'returning to reminders must revalidate even a recent summary');
+  f.app.selectView('board');f.app.selectView('today');await settle();
+  assert.equal(f.sb.reads.length,4,'returning to Today must revalidate even a recent summary');
   assert.equal(f.app.state.todayStatus,'loading');assert.equal(f.app.state.today,snapshot);
   const refresh=f.app.loadToday();await settle();
   assert.equal(f.sb.reads.length,4,'manual refresh shares the pending navigation read');
@@ -97,7 +97,7 @@ test('navigation revalidates recent summaries for changes in source apps; explic
 
 test('navigation across local midnight revalidates completed-today data with the new date bounds',async()=>{
   const f=fixture(new Date(2026,11,7,23,59,45).getTime()),initial=f.app.loadToday();await settle();f.finish();await initial;
-  f.timer.advance(30000);f.app.selectView('board');f.app.selectView('reminders');await settle();
+  f.timer.advance(30000);f.app.selectView('board');f.app.selectView('today');await settle();
   assert.equal(f.sb.reads.length,4);
   const oldStart=f.sb.reads[1].filters.find(([op,k])=>op==='gte'&&k==='done_at')[2];
   const newStart=f.sb.reads[3].filters.find(([op,k])=>op==='gte'&&k==='done_at')[2];
@@ -214,4 +214,99 @@ test('the location presentation timer redraws only a visible Hub without stoppin
   f.document.visibilityState='visible';f.document.hidden=false;f.timer.advance(10000);assert.equal(f.forced,1);
   f.app.state.view='board';f.timer.advance(10000);assert.equal(f.forced,1);assert.equal(stops,0,'section changes must not stop location recording');
   f.app.locStop(false);f.timer.advance(10000);assert.equal(f.forced,1);assert.equal(stops,1);assert.equal(f.sb.writes.length,0);
+});
+
+// Exercise the real section/filter/account coordinator with a controllable read
+// boundary. Query shape and response validation use the real data module suite.
+function reminderFixture(){
+  const f=fixture(),api=require('../js/akatsuki-reminders.js'),reads=[];
+  f.window.AkatsukiReminders={...api,load(client,owner,filters,{signal}){
+    let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});
+    reads.push({owner,filters:{...filters},signal,resolve,reject});return promise;
+  }};
+  const finish=(index=reads.length-1,{total=1,title='Current reminder',sources=[]}={})=>{
+    const read=reads[index],offset=read.filters.page*25;
+    read.resolve({owner:read.owner,key:api.key(read.filters),rows:offset<total?[{id:title,title,sourceName:'Weekly Focus'}]:[],
+      total,page:read.filters.page,pageSize:25,updated:new f.timer.Date().toISOString(),sources});
+  };
+  return {...f,listReads:reads,finishList:finish};
+}
+
+test('inline reminder navigation starts only its own read and matching refreshes share it',async()=>{
+  const f=reminderFixture();f.app.selectView('reminders');
+  assert.equal(f.app.state.view,'reminders');assert.equal(f.listReads.length,1);assert.equal(f.sb.reads.length,0,'the list does not also fetch Today summaries');
+  const pending=f.app.loadReminders();assert.equal(f.app.loadReminders(),pending);
+  assert.equal(f.listReads.length,1);f.finishList();await pending;
+  assert.equal(f.app.renderVals().reminderReady,true);
+  for(const view of ['channel','board','standing','hub','contracts']){f.app.selectView(view);assert.equal(f.app.state.view,view);}
+  assert.equal(f.app.state.reminderSnapshot,null);assert.equal(f.sb.writes.length,0);
+});
+
+test('title edits debounce and retire old results; other filters reset page immediately',async()=>{
+  const f=reminderFixture();f.app.selectView('reminders');f.finishList();await settle();
+  const ticket=f.app.accountTicket();f.app.state.reminderFilters.page=2;
+  for(const value of ['w','we','weekly'])f.app.editReminderFilter('search',value,ticket);
+  assert.equal(f.app.state.reminderSnapshot,null);assert.equal(f.app.state.reminderFilters.page,0);
+  f.timer.advance(249);assert.equal(f.listReads.length,1);
+  f.timer.advance(1);assert.equal(f.listReads.length,2);assert.equal(f.listReads[1].filters.search,'weekly');
+  f.app.editReminderFilter('source','wf',ticket);assert.equal(f.listReads.length,3);assert(f.listReads[1].signal.aborted);
+  f.finishList(2,{title:'Current filtered reminder'});await settle();
+  f.finishList(1,{title:'Retired title results'});await settle();
+  assert.equal(f.app.state.reminderSnapshot.rows[0].title,'Current filtered reminder');assert.equal(f.sb.writes.length,0);
+});
+
+test('leaving a reminder view aborts reads and a deadline still releases ignored cancellation',async()=>{
+  const f=reminderFixture();f.app.selectView('reminders');f.app.selectView('board');
+  assert(f.listReads[0].signal.aborted);assert.equal(f.app.state.view,'board');
+  f.finishList(0,{title:'Late hidden result'});await settle();assert.equal(f.app.state.reminderSnapshot,null);
+  f.app.selectView('reminders');assert.equal(f.listReads.length,2);
+  f.timer.advance(15000);await settle();assert.equal(f.app.state.reminderStatus,'unavailable');assert(f.listReads[1].signal.aborted);
+  const retry=f.app.loadReminders();f.finishList(2,{title:'Explicit retry'});await retry;
+  f.finishList(1,{title:'Expired result'});await settle();assert.equal(f.app.state.reminderSnapshot.rows[0].title,'Explicit retry');
+  const failed=f.app.loadReminders();f.listReads[3].reject(Error('Fixture read failed'));await failed;
+  assert.equal(f.app.state.reminderSnapshot,null);assert.equal(f.app.renderVals().reminderReady,false);assert.equal(f.sb.writes.length,0);
+});
+
+test('inline reminder snapshots and detached filters retire across A to B to A and sign-out',async()=>{
+  const f=reminderFixture();f.app.selectView('reminders');f.finishList(0,{sources:[{key:'private-app',label:'Private app'}]});await settle();
+  const detached=f.app.renderVals().setReminderSearch;
+  f.app.loadReminders();f.app.acceptSession(session(OTHER));f.app.acceptSession(session(OWNER));
+  assert(f.listReads[1].signal.aborted);assert.equal(f.app.state.reminderSnapshot,null);assert.equal(f.app.state.reminderSources.length,0);
+  detached({target:{value:'Retired search'}});assert.equal(f.app.state.reminderFilters.search,'');
+  const fresh=f.app.loadReminders();f.finishList(2,{title:'Current account'});await fresh;
+  f.finishList(1,{title:'Old A account'});await settle();assert.equal(f.app.state.reminderSnapshot.rows[0].title,'Current account');
+  f.app.acceptSession(null);assert.equal(f.app.state.reminderSnapshot,null);assert.equal(f.app.renderVals().reminderReady,false);
+  assert.equal(f.sb.writes.length,0);
+});
+
+test('summary links choose their exact scope and reminder status changes keep user filters without old date bounds',async()=>{
+  const f=reminderFixture(),ticket=f.app.accountTicket();
+  f.app.openReminderList('completed',true,ticket);
+  assert.equal(f.app.state.view,'reminders');assert.equal(f.app.state.reminderFilters.from,'2026-12-07');assert.equal(f.app.state.reminderFilters.to,'2026-12-07');
+  f.app.editReminderFilter('source','wf',ticket);f.app.selectReminderStatus('paused',ticket);
+  assert.equal(f.app.state.reminderFilters.source,'wf');assert.equal(f.app.state.reminderFilters.from,'');assert.equal(f.app.renderVals().reminderDatesDisabled,true);
+  f.app.clearReminderFilters(ticket);assert.equal(f.app.state.reminderFilters.source,'');assert.equal(f.app.state.reminderFilters.status,'paused');
+  f.app.openReminderList('scheduled',false,ticket);assert.equal(f.app.state.reminderFilters.status,'scheduled');assert.equal(f.app.state.reminderFilters.source,'');
+  assert(f.listReads.slice(0,-1).every(read=>read.signal.aborted));f.finishList();await settle();assert.equal(f.sb.writes.length,0);
+});
+
+test('concurrent history shrink recovers an out-of-range page once and preserves filters',async()=>{
+  for(const serverError of [false,true]){
+    const f=reminderFixture();f.app.state.reminderFilters={status:'completed',search:'weekly',source:'wf',category:'',from:'',to:'',page:2};
+    f.app.selectView('reminders');
+    if(serverError)f.listReads[0].reject(Object.assign(Error('Out of range'),{code:'REMINDER_PAGE_OUT_OF_RANGE'}));
+    else f.finishList(0,{total:10});
+    await settle();assert.equal(f.listReads.length,2);assert.equal(f.listReads[1].filters.page,0);assert.equal(f.listReads[1].filters.search,'weekly');
+    f.finishList(1,{total:1,title:'Remaining history'});await settle();assert.equal(f.app.state.reminderSnapshot.rows[0].title,'Remaining history');
+    assert.equal(f.sb.writes.length,0);
+  }
+});
+
+test('automatic inline reads respect visibility, offline retirement and unmount',async()=>{
+  const f=reminderFixture();f.app.componentDidMount();f.app.selectView('reminders');f.finishList();await settle();
+  f.document.visibilityState='hidden';f.window.dispatch('focus');f.timer.advance(60000);assert.equal(f.listReads.length,1);
+  f.navigator.onLine=false;f.window.dispatch('offline');assert.equal(f.app.state.reminderSnapshot,null);assert.equal(f.app.state.reminderStatus,'unavailable');
+  f.navigator.onLine=true;f.document.visibilityState='visible';f.window.dispatch('online');assert.equal(f.listReads.length,2);
+  f.app.componentWillUnmount();assert(f.listReads[1].signal.aborted);f.finishList(1);await settle();assert.equal(f.app.state.reminderSnapshot,null);
+  f.window.dispatch('focus');f.timer.advance(60000);assert.equal(f.listReads.length,2);assert.equal(f.sb.writes.length,0);
 });

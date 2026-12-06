@@ -86,9 +86,9 @@
   function AkatsukiBroadcastPanel(supabase, opts = {}) {
     const app = opts.app || 'akatsuki';
     let host = null, root = null, sheet = null;
-    let folderId = null, editor = null, renderVersion = 0, sourceTask = null;
+    let folderId = null, editor = null, renderVersion = 0, sourceTask = null, settingsMode = false;
     const active=()=>typeof opts.isCurrent!=='function'||opts.isCurrent();
-    function navigate(folder, form = null) { if(!active()||!sheet)return;folderId=folder;editor=form;render(); }
+    function navigate(folder, form = null) { if(!active()||!sheet)return;settingsMode=false;folderId=folder;editor=form;render(); }
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
     async function pushState() {
@@ -98,45 +98,123 @@
       const sub = await reg.pushManager.getSubscription();
       return { can: true, reg, sub, perm: Notification.permission };
     }
-    async function turnOn(msg) {
-      if(!active())return;
+    async function turnOn(msg,current=active) {
+      if(!current())return;
       msg.textContent = ''; msg.className = 'msg';
       try {
-        const st=await pushState();if(!active())return;if(!st.can)throw Error(st.why);
+        const st=await pushState();if(!current())return;if(!st.can)throw Error(st.why);
         if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser settings.');
-        if(!active())return;
-        const { data: pub, error } = await supabase.rpc('akatsuki_vapid_public'); if(!active())return;if(error)throw error;
+        if(!current())return;
+        const { data: pub, error } = await supabase.rpc('akatsuki_vapid_public'); if(!current())return;if(error)throw error;
         if (!pub) throw new Error('The hub has no push key yet. Try again in a minute.');
         const sub = st.sub || await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(pub) });
-        if(!active())return;
+        if(!current())return;
         const j=sub.toJSON();
         const device = (navigator.userAgentData && navigator.userAgentData.platform) || (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Desktop');
         const r = await supabase.rpc('akatsuki_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_device: device });
-        if(!active())return;
+        if(!current())return;
         if (r.error) throw r.error;
         msg.className = 'msg ok'; msg.textContent = 'On for this device.'; render();
-      } catch (e) { msg.textContent = e.message || String(e); }
+      } catch (e) { if(current())msg.textContent = e.message || String(e); }
     }
-    async function test(msg) {
-      if(!active())return;
+    async function test(msg,current=active) {
+      if(!current())return;
       msg.textContent = ''; msg.className = 'msg';
       const { data, error } = await supabase.functions.invoke('akatsuki-broadcast-push', { body: { test: true } });
-      if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch { /* keep */ } msg.textContent = m; return; }
+      if(!current())return;
+      if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch { /* keep */ } if(current())msg.textContent = m; return; }
       msg.className = 'msg ok'; msg.textContent = `Sent to ${data.delivered} of ${data.devices} device(s).` + (data.errors?.length ? ' ' + data.errors.join('; ') : '');
     }
-    async function turnOff(msg) {
-      if(!active())return;
-      const st=await pushState();if(!active()||!st.can||!st.sub)return;
+    async function turnOff(msg,current=active) {
+      if(!current())return;
+      const st=await pushState();if(!current()||!st.can||!st.sub)return;
       const endpoint=st.sub.endpoint;await st.sub.unsubscribe();
-      if(!active())return;
-      await supabase.from('akatsuki_push_subscriptions').delete().eq('endpoint',endpoint);
+      if(!current())return;
+      const {error}=await supabase.from('akatsuki_push_subscriptions').delete().eq('endpoint',endpoint);
+      if(!current())return;if(error)throw error;
       msg.className = 'msg'; msg.textContent = 'Off for this device.'; render();
+    }
+
+    async function renderSettings(box,current) {
+      if(!settingsMode)box.appendChild(el('h3',null,'Reminder settings'));
+      const loading=el('div','muted','Loading reminder settings…');loading.setAttribute('role','status');box.appendChild(loading);
+      const retry=(message)=>{
+        if(!current())return;
+        loading.textContent=message;
+        const button=el('button','small','Retry settings');button.onclick=()=>{if(current())render();};box.appendChild(button);
+      };
+      let settingResult;
+      try {
+        let query=supabase.from('akatsuki_reminder_settings').select('user_id,default_snooze_minutes');
+        if(opts.owner)query=query.eq('user_id',opts.owner);
+        settingResult=await query.limit(1);
+      }catch(e){retry('Reminder settings unavailable. Retry to load your saved settings.');return;}
+      if(!current())return;
+      const saved=settingResult?.data;
+      if(settingResult?.error||!Array.isArray(saved)||saved.length>1||saved.some(row=>
+        !row||typeof row!=='object'||(opts.owner&&row.user_id!==opts.owner)||!Number.isInteger(row.default_snooze_minutes)||row.default_snooze_minutes<1||row.default_snooze_minutes>10080)){
+        retry('Reminder settings unavailable. Retry to load your saved settings.');return;
+      }
+      loading.remove();
+      const defaultMinutes=el('input');defaultMinutes.type='number';defaultMinutes.min='1';defaultMinutes.max='10080';defaultMinutes.step='1';
+      defaultMinutes.value=String(saved[0]?.default_snooze_minutes??60);
+      const settingLabel=el('label',null,'Default snooze (minutes)');settingLabel.appendChild(defaultMinutes);
+      const settingMsg=el('div','msg');settingMsg.setAttribute('role','status');
+      async function action(msg,run) {
+        if(!current()||box.getAttribute('aria-busy')==='true')return;
+        if(navigator.onLine===false){msg.textContent='Offline — reconnect before changing reminder settings.';return;}
+        const controls=[...box.querySelectorAll('button,input,select')].filter(control=>!control.disabled);
+        controls.forEach(control=>control.disabled=true);box.setAttribute('aria-busy','true');msg.textContent='Saving…';
+        try {await run();}
+        catch(e){if(current())msg.textContent=e.message||String(e);}
+        finally {if(current()){controls.forEach(control=>control.disabled=false);box.removeAttribute('aria-busy');}}
+      }
+      const saveSettings=el('button','small','Save snooze setting');
+      saveSettings.onclick=()=>{
+        if(!current()||saveSettings.disabled)return;
+        const minutes=Number(defaultMinutes.value);
+        if(!Number.isInteger(minutes)||minutes<1||minutes>10080){settingMsg.textContent='Choose 1–10080 minutes.';return;}
+        return action(settingMsg,async()=>{
+          const {error}=await supabase.rpc('akatsuki_reminder_settings_set',{p_minutes:minutes});
+          if(!current())return;if(error)throw error;
+          settingMsg.textContent='Saved for all connected apps.';
+        });
+      };
+      box.append(settingLabel,el('div','muted','Used by Snooze and Do later. Starts at 60 minutes until you change it.'),saveSettings,settingMsg);
+      box.appendChild(el('h3',null,'Phone notifications'));
+      const pm=el('div','msg');pm.setAttribute('role','status');
+      const rowb=el('div','rowb');box.append(rowb,pm);
+      const notificationFailure=()=>{
+        if(!current())return;
+        pm.textContent='Notification settings unavailable.';
+        const retry=el('button','small','Retry notifications');
+        retry.onclick=()=>{if(current()&&box.getAttribute('aria-busy')!=='true')render();};rowb.appendChild(retry);
+      };
+      let st,deviceResult;
+      try {
+        let query=supabase.from('akatsuki_push_subscriptions').select('user_id,device,last_ok_at,last_error,created_at');
+        if(opts.owner)query=query.eq('user_id',opts.owner);
+        [st,deviceResult]=await Promise.all([pushState().catch(e=>({can:false,why:e.message})),query.order('created_at')]);
+      }catch(e){notificationFailure();return;}
+      if(!current())return;
+      const devs=deviceResult?.data;
+      if(deviceResult?.error||!Array.isArray(devs)||devs.some(row=>!row||typeof row!=='object'||(opts.owner&&row.user_id!==opts.owner))){
+        notificationFailure();return;
+      }
+      rowb.before(el('div','muted',devs.length?'On for: '+devs.map(d=>d.device||'device').join(', '):'No device is switched on yet.'));
+      if(!st.can)rowb.before(el('div','muted',st.why));
+      else if(st.sub&&st.perm==='granted'){
+        const tb=el('button','small','Send a test');tb.onclick=()=>action(pm,()=>test(pm,current));
+        const ob=el('button','small','Turn off on this device');ob.onclick=()=>action(pm,()=>turnOff(pm,current));rowb.append(tb,ob);
+      }else{
+        const on=el('button','primary','Turn on for this device');on.onclick=()=>action(pm,()=>turnOn(pm,current));rowb.appendChild(on);
+      }
     }
 
     async function render() {
       if(!active()||!sheet)return;
       const version = ++renderVersion;
-      const box = sheet.querySelector('.box'); box.replaceChildren();
+      const box = sheet.querySelector('.box'); box.replaceChildren();box.removeAttribute('aria-busy');
       const current=()=>active()&&sheet&&version===renderVersion;
       const back = el('button', 'small', editor ? '← Back to folder' : '← All folders');
       back.onclick = () => navigate(editor ? folderId : null);
@@ -145,8 +223,9 @@
       // opts into the new editor contract; historical and mirror callers retain
       // their existing labels and close-on-success behavior.
       const compact = !!(editor && sourceTask && app === 'wf' && opts.compactReminderEditor === true);
-      const head = el('div', 'head'); head.append(el('h2', null, compact ? (editor.id ? 'Edit reminder' : 'Set reminder') : editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || '📣 Broadcasts')));
+      const head = el('div', 'head'); head.append(el('h2', null, settingsMode ? 'Reminder settings' : compact ? (editor.id ? 'Edit reminder' : 'Set reminder') : editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || '📣 Broadcasts')));
       const x = el('button', 'small x', 'Close'); x.onclick = close; head.appendChild(x); box.appendChild(head);
+      if(settingsMode){await renderSettings(box,current);return;}
       if(!compact) box.appendChild(el('div', 'muted', 'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
 
       const { data: list, error } = await supabase.from('akatsuki_broadcasts')
@@ -487,45 +566,14 @@
       }
       log.appendChild(logItems); box.appendChild(log);
       if (folderId) return;
-      box.appendChild(el('h3',null,'Reminder settings'));
-      const settingResult = await supabase.from('akatsuki_reminder_settings').select('default_snooze_minutes').limit(1);
-      if (!current()) return;
-      const defaultMinutes = el('input'); defaultMinutes.type='number'; defaultMinutes.min='1'; defaultMinutes.max='10080'; defaultMinutes.step='1';
-      defaultMinutes.value=String(settingResult.data?.[0]?.default_snooze_minutes || 60);
-      const settingLabel=el('label',null,'Default snooze (minutes)'); settingLabel.appendChild(defaultMinutes);
-      const settingMsg=el('div','msg'); settingMsg.setAttribute('role','status');
-      if (settingResult.error) settingMsg.textContent=settingResult.error.message;
-      const saveSettings=el('button','small','Save snooze setting');
-      saveSettings.onclick=async()=>{
-        if(!current())return;
-        const minutes=Number(defaultMinutes.value);
-        if (!Number.isInteger(minutes)||minutes<1||minutes>10080) {settingMsg.textContent='Choose 1–10080 minutes.';return;}
-        saveSettings.disabled=true;settingMsg.textContent='';
-        try {const {error}=await supabase.rpc('akatsuki_reminder_settings_set',{p_minutes:minutes});if(error)throw error;settingMsg.textContent='Saved for all connected apps.';}
-        catch(e){settingMsg.textContent=e.message;} finally{saveSettings.disabled=false;}
-      };
-      box.append(settingLabel,el('div','muted','Used by Snooze and Do later. Starts at 60 minutes until you change it.'),saveSettings,settingMsg);
-      // push
-      box.appendChild(el('h3', null, 'Phone notifications'));
-      const pm = el('div', 'msg'); const rowb = el('div', 'rowb');
-      const st = await pushState().catch(e => ({ can: false, why: e.message }));
-      if (!current()) return;
-      const { data: devs } = await supabase.from('akatsuki_push_subscriptions').select('device,last_ok_at,last_error,created_at').order('created_at');
-      if (!current()) return;
-      box.appendChild(el('div', 'muted', (devs || []).length ? 'On for: ' + devs.map(d => d.device || 'device').join(', ') : 'No device is switched on yet.'));
-      if (!st.can) box.appendChild(el('div', 'muted', st.why));
-      else if (st.sub && st.perm === 'granted') {
-        const tb = el('button', 'small', 'Send a test'); tb.onclick = () => test(pm);
-        const ob = el('button', 'small', 'Turn off on this device'); ob.onclick = () => turnOff(pm);
-        rowb.append(tb, ob);
-      } else { const on = el('button', 'primary', 'Turn on for this device'); on.onclick = () => turnOn(pm); rowb.appendChild(on); }
-      box.append(rowb, pm);
+      await renderSettings(box,current);
     }
 
-    function open() {
+    function open(settings=false) {
       if(!active()||!root)return;
       sourceTask=null;
       if (sheet) return;
+      settingsMode=settings===true;
       sheet = el('div', 'sheet'); sheet.appendChild(el('div', 'box'));
       sheet.addEventListener('click', (e) => { if (e.target === sheet && !sheet.querySelector('.box[aria-busy=true]')) close(); });
       folderId = null; editor = null; root.appendChild(sheet); render();
@@ -533,7 +581,7 @@
     function close() { sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
 
     return {
-      mount() {
+      mount(openFromHash=true) {
         if(host||!active())return this;
         host=document.createElement('div'); host.setAttribute('data-akatsuki-broadcast-panel', '');
         root = host.attachShadow({ mode: 'open' });
@@ -542,10 +590,11 @@
         fab.style.bottom = `calc(${opts.bottom ?? 16}px + env(safe-area-inset-bottom, 0px))`;
         fab.onclick = open; if(!opts.hideLauncher) root.appendChild(fab);
         document.body.appendChild(host);
-        if (location.hash === '#broadcast') open();
+        if (openFromHash && location.hash === '#broadcast') open();
         return this;
       },
       unmount() { ++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
+      openSettings() { if(!active()||sheet?.querySelector('.box[aria-busy=true]'))return;this.mount(false);if(sheet)close();open(true); },
       openNew() { if(!active())return;this.mount();if(sheet)close();open();navigate('general',{kind:'task'}); },
       async openTask(seed) {
         if(!active())return;

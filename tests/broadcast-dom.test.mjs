@@ -105,5 +105,82 @@ for(const [label,minutes] of [['In 5 min',5],['In 10 min',10],['In 30 min',30],[
 const save=button(wr,'Save reminder');assert(save);fail=true;save.click();await settle();assert(wr.textContent.includes('test failure'));assert.equal(save.disabled,false);assert.equal(savedCount,0);assert.equal(wi('Title').value,'Weekly focus test');
 const first=calls.filter(c=>c.name==='akatsuki_app_task_save').at(-1);fail=false;let release;saveGate=new Promise(r=>release=r);save.click();await settle();assert.equal(save.textContent,'Saving…');assert.equal(save.disabled,true);assert.equal(button(wr,'Close').disabled,true);assert(wr.textContent.includes('Saving reminder…'));assert.equal(savedCount,0);save.click();
 release();await settle();saveGate=null;const last=calls.filter(c=>c.name==='akatsuki_app_task_save').at(-1);assert.equal(last.args.p_request_id,first.args.p_request_id);assert.equal(last.args.p_source_app,'wf');assert.equal(last.args.p_source_task_id,'["board","entry","check"]');assert.equal(savedCount,1);assert(wr.textContent.includes('Reminder saved'));assert(wr.textContent.includes('Your checklist completion is unchanged.'));const writes=calls.length;save.click();assert.equal(calls.length,writes);button(wr,'Close').click();wf.unmount();
+
+// UX2: settings has its own entry point and never loads the reminder browser.
+// The broadcast hash must not start the legacy list before this explicit mode.
+const settingsWindow=new Window({url:'https://settings.test/#broadcast'});
+let settingsActive=true,settingsFail=false,settingsForeign=false,pushFail=false,settingsReadGate=null,settingsSaveGate=null,permissionGate=null;
+const settingsReads=[],settingsWrites=[];let permissions=0,subscriptions=0;
+Object.defineProperty(settingsWindow.navigator,'serviceWorker',{configurable:true,value:{getRegistration:async()=>({pushManager:{
+  getSubscription:async()=>null,subscribe:async()=>{subscriptions++;return {toJSON:()=>({endpoint:'https://push.test',keys:{p256dh:'fixture',auth:'fixture'}})};}
+}})}});
+settingsWindow.PushManager=class {};
+Object.defineProperty(settingsWindow,'Notification',{configurable:true,value:{permission:'default',requestPermission:async()=>{permissions++;if(permissionGate)await permissionGate;return 'granted';}}});
+const settingsClient={
+  from(table){
+    const filters=[];const q={select(){return q;},eq(k,v){filters.push([k,v]);return q;},limit(){return q;},order(){return q;},
+      async then(resolve,reject){
+        settingsReads.push({table,filters});
+        if(table==='akatsuki_reminder_settings'&&settingsReadGate)await settingsReadGate;
+        return Promise.resolve(table==='akatsuki_reminder_settings'
+          ?{data:settingsFail?null:[{user_id:settingsForeign?'foreign-owner':'settings-owner',default_snooze_minutes:75}],error:settingsFail?{message:'unavailable'}:null}
+          :{data:pushFail?null:[],error:pushFail?{message:'unavailable'}:null}).then(resolve,reject);
+      }
+    };return q;
+  },
+  async rpc(name,args){settingsWrites.push({name,args});if(settingsSaveGate)await settingsSaveGate;return {data:name==='akatsuki_vapid_public'?'AQID':null,error:null};},
+  functions:{invoke:async(name,args)=>{settingsWrites.push({name,args});return {data:{delivered:0,devices:0},error:null};}}
+};
+settingsWindow.eval(fs.readFileSync('js/akatsuki-broadcast-panel.js','utf8'));
+const settingsPanel=settingsWindow.AkatsukiBroadcastPanel(settingsClient,{owner:'settings-owner',hideLauncher:true,isCurrent:()=>settingsActive});
+settingsPanel.openSettings();await settle();
+const settingsRoot=settingsWindow.document.querySelector('[data-akatsuki-broadcast-panel]').shadowRoot;
+const settingInput=()=>settingsRoot.querySelector('input[type=number]');
+assert.equal(settingInput().value,'75');
+assert.deepEqual(settingsReads.map(r=>r.table),['akatsuki_reminder_settings','akatsuki_push_subscriptions']);
+assert(settingsReads.every(r=>r.filters.some(([k,v])=>k==='user_id'&&v==='settings-owner')));
+assert.equal(settingsWrites.length,0);assert.equal(permissions,0);assert.equal(subscriptions,0);
+assert.equal(settingsRoot.querySelectorAll('.folder, .task-folder, textarea').length,0);
+assert(!settingsRoot.textContent.includes('Activity history'));assert(!settingsRoot.textContent.includes('Broadcasts'));
+settingInput().value='90';let releaseSetting;
+settingsSaveGate=new Promise(resolve=>releaseSetting=resolve);
+const saveSetting=button(settingsRoot,'Save snooze setting');saveSetting.click();await settle();saveSetting.click();
+assert.equal(settingsWrites.length,1);assert.deepEqual(JSON.parse(JSON.stringify(settingsWrites[0])),{name:'akatsuki_reminder_settings_set',args:{p_minutes:90}});
+assert.equal(saveSetting.disabled,true);assert.equal(button(settingsRoot,'Close').disabled,true);
+const readCount=settingsReads.length;settingsPanel.openSettings();assert.equal(settingsReads.length,readCount);assert.equal(settingInput().value,'90');
+releaseSetting();await settle();settingsSaveGate=null;
+assert(settingsRoot.textContent.includes('Saved for all connected apps.'));assert.equal(saveSetting.disabled,false);
+settingsPanel.close();const writeCount=settingsWrites.length;saveSetting.click();await settle();assert.equal(settingsWrites.length,writeCount,'closed settings handler cannot write');
+
+settingsFail=true;settingsPanel.openSettings();await settle();
+assert(settingsRoot.textContent.includes('Reminder settings unavailable'));assert.equal(settingInput(),null);
+assert(!button(settingsRoot,'Save snooze setting'));assert(button(settingsRoot,'Retry settings'));
+settingsFail=false;button(settingsRoot,'Retry settings').click();await settle();assert.equal(settingInput().value,'75');
+assert.equal(settingsWrites.length,writeCount);assert.equal(permissions,0);
+settingsPanel.close();settingsForeign=true;settingsPanel.openSettings();await settle();
+assert.equal(settingInput(),null);assert(settingsRoot.textContent.includes('Reminder settings unavailable'));
+settingsForeign=false;pushFail=true;button(settingsRoot,'Retry settings').click();await settle();
+assert(button(settingsRoot,'Retry notifications'));assert(!button(settingsRoot,'Turn on for this device'));
+pushFail=false;button(settingsRoot,'Retry notifications').click();await settle();
+assert(button(settingsRoot,'Turn on for this device'));assert.equal(settingsWrites.length,writeCount);assert.equal(permissions,0);
+
+// Explicit permission choice is still required; a closed render must not go
+// on to subscribe or write after the permission prompt eventually resolves.
+let releasePermission;permissionGate=new Promise(resolve=>releasePermission=resolve);
+button(settingsRoot,'Turn on for this device').click();await settle();assert.equal(permissions,1);
+settingsPanel.close();releasePermission();await settle();permissionGate=null;
+assert.equal(settingsWrites.length,writeCount);assert.equal(subscriptions,0);
+
+// A replacement account retires delayed reads and settings acknowledgements.
+let releaseRead;settingsReadGate=new Promise(resolve=>releaseRead=resolve);
+settingsPanel.openSettings();await settle();settingsActive=false;settingsPanel.unmount();releaseRead();await settle();settingsReadGate=null;
+assert.equal(settingsWindow.document.querySelector('[data-akatsuki-broadcast-panel]'),null);assert.equal(settingsWrites.length,writeCount);
+settingsActive=true;settingsPanel.openSettings();await settle();
+const newerRoot=settingsWindow.document.querySelector('[data-akatsuki-broadcast-panel]').shadowRoot;
+settingsSaveGate=new Promise(resolve=>releaseSetting=resolve);
+button(newerRoot,'Save snooze setting').click();await settle();settingsActive=false;settingsPanel.unmount();
+releaseSetting();await settle();settingsSaveGate=null;
+assert(!newerRoot.textContent.includes('Saved for all connected apps.'));assert.equal(settingsWindow.document.querySelector('[data-akatsuki-broadcast-panel]'),null);
+await settingsWindow.happyDOM.abort();
 console.log('PASS DOM tests: grouped rendering, legacy rows, individual completion, failed saves, reschedule, skip, custom recurring creation, folder navigation, editing, pause/resume/delete');
 await window.happyDOM.abort();

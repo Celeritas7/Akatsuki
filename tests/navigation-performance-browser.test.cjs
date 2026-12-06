@@ -28,12 +28,18 @@ function installClient(){
       return {data:[],error:null};
     },
     from(table){
-      const captured=owner,filters=[];let options={},signal;
+      const captured=owner,filters=[];let options={},fields='',signal;
       const read=()=>new Promise(resolve=>{
-        const kind=group(table),entry={table,owner:captured,filters,aborted:false};
+        const kind=group(table),entry={table,owner:captured,fields,head:!!options.head,filters,aborted:false};
         fixtureReads.push(entry);
-        const rows=table==='akatsuki_task_status'?[{id:'task-'+captured,user_id:captured,source_app:'wf',
-          display_title:'Reminder for '+captured,status:'scheduled',next_show_at:'2090-01-01T12:00:00Z'}]:[];
+        const candidates=table==='akatsuki_task_status'?[{id:'task-'+captured,user_id:captured,source_app:'wf',
+          source_task_id:'source-'+captured,source_url:null,occurrence_id:'occurrence-'+captured,
+          display_title:'Reminder for '+captured,status:'scheduled',next_show_at:'2090-01-01T12:00:00Z'}]:
+          table==='akatsuki_broadcasts'?[{id:'occurrence-'+captured,user_id:captured,task_id:'task-'+captured,
+            title:'Reminder for '+captured,body:'',category:'general',repeat_days:0,state:'scheduled',
+            due_at:'2090-01-01T12:00:00Z',show_at:'2090-01-01T12:00:00Z'}]:[];
+        const rows=candidates.filter(row=>filters.every(([method,key,value])=>
+          method==='eq'?row[key]===value:method==='in'?value.includes(row[key]):true));
         const p={kind,finish(){
           pending.delete(p);signal?.removeEventListener('abort',abort);
           resolve(fixtureFail.has(kind)||!navigator.onLine?{data:null,error:{message:'Fixture unavailable'},count:null}:
@@ -44,10 +50,10 @@ function installClient(){
         signal?.addEventListener('abort',abort,{once:true});
         if(fixtureHold.has(kind))pending.add(p);else p.finish();
       });
-      const q={select(_fields,opts){options=opts||{};return q;},
-        abortSignal(s){signal=s;return q;},order(){return q;},limit(){return q;},
+      const q={select(selected,opts){fields=selected;options=opts||{};return q;},
+        abortSignal(s){signal=s;return q;},order(){return q;},limit(){return q;},range(){return q;},
         maybeSingle:async()=>({data:null,error:null}),then:(resolve,reject)=>read().then(resolve,reject)};
-      for(const method of ['eq','in','gte','lt','not','is','neq','lte'])q[method]=(...args)=>{filters.push([method,...args]);return q;};
+      for(const method of ['eq','in','gte','lt','not','is','neq','lte','ilike'])q[method]=(...args)=>{filters.push([method,...args]);return q;};
       for(const method of ['insert','upsert','update','delete'])q[method]=(...args)=>{
         fixtureWrites.push({table,method,args});return q;
       };
@@ -91,15 +97,15 @@ test('UX1 actual runtime stays navigable during slow/offline reads at desktop, p
         }else await nav.getByRole('button',{name:new RegExp(name)}).click();
       };
       await heading('Today').waitFor();
-      await page.waitForFunction(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status').length===1);
+      await page.waitForFunction(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&!r.fields.includes('occurrence_id')).length===1);
       for(let round=0;round<3;round++){
         for(const [section,title] of [['Reminders','Reminders'],['Channel','Before the day locks'],['Board','The board'],
           ['Standing','Standing'],['Hub','The hub'],['Contracts','Contracts'],['Today','Today']]){
           await choose(section);await heading(title).waitFor();
         }
       }
-      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status').length),1,'switches share the pending summary read');
-      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_broadcasts').length),1);
+      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&!r.fields.includes('occurrence_id')).length),1,'switches share the pending summary read');
+      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_broadcasts'&&r.head).length),1);
       assert.deepEqual(await page.evaluate(()=>fixtureWrites),[],'section changes never dispatch writes');
 
       await page.evaluate(()=>fixtureRelease('reminders'));
@@ -111,12 +117,12 @@ test('UX1 actual runtime stays navigable during slow/offline reads at desktop, p
       await summary.getByText(/Refreshing reminders… Showing last verified results/).waitFor();
       await summary.getByText('Reminder for owner-a',{exact:true}).waitFor();
       await summary.getByRole('button',{name:'Refresh',exact:true}).click();
-      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status').length),2);
+      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&!r.fields.includes('occurrence_id')).length),2);
       await choose('Board');await heading('The board').waitFor();
       await context.setOffline(true);
-      await page.waitForFunction(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&r.aborted).length===1);
+      await page.waitForFunction(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&!r.fields.includes('occurrence_id')&&r.aborted).length===1);
       await choose('Reminders');await heading('Reminders').waitFor();
-      await summary.getByText(/Sign in and connect to refresh/).waitFor();
+      await page.getByRole('region',{name:'Reminder list',exact:true}).getByText(/Sign in and connect|offline|connect to refresh/i).waitFor();
       assert.equal(await summary.getByText('Reminder for owner-a',{exact:true}).count(),0);
       await choose('Channel');await heading('Before the day locks').waitFor();
       await choose('Today');await heading('Today').waitFor();
