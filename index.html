@@ -37,6 +37,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   <script src="js/akatsuki-contract-registry.js"></script>
   <script src="js/akatsuki-contracts-view.js"></script>
   <script src="js/akatsuki-today.js"></script>
+  <script src="js/akatsuki-reminders.js"></script>
   <title>Akatsuki</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -55,6 +56,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     .aka-today-card { background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-xl);padding:16px;min-width:0;overflow-wrap:anywhere; }
     .aka-today-card h2 { margin:0 0 10px;font-size:1rem; }
     .aka-today-card p { margin:8px 0;color:var(--text-secondary);font-size:.9rem; }
+    .aka-summary-card {font:inherit;color:var(--text-primary);text-align:left;cursor:pointer;}
+    .aka-summary-card:focus-visible {outline:2px solid #fb923c;outline-offset:2px;}
+    .aka-summary-card:hover {border-color:#fb923c;}
+    .aka-summary-card [role="heading"] {display:block;margin-bottom:10px;font-weight:600;}
+    .aka-summary-note {display:block;margin:8px 0;color:var(--text-secondary);font-size:.9rem;}
+    .aka-reminder-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;}
+    .aka-reminder-filters label {display:flex;flex-direction:column;gap:6px;min-width:0;}
+    .aka-reminder-row {background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-xl);padding:16px;min-width:0;overflow-wrap:anywhere;}
+    .aka-reminder-row h3 {margin:0;font-size:1rem;}
+    .aka-reminder-row p {margin:8px 0 0;line-height:1.5;color:var(--text-secondary);font-size:.9rem;}
+    .aka-reminder-row a {display:inline-flex;align-items:center;min-height:44px;}
     .aka-contract-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px;}
     .aka-contract-card {background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-xl);padding:16px;min-width:0;overflow-wrap:anywhere;}
     .aka-contract-card h2,.aka-contract-card h3 {margin:0 0 8px;font-size:1rem;}
@@ -199,36 +211,68 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
       <section aria-label="Reminder overview" style="display:flex;flex-direction:column;gap:14px">
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="aka-action primary" onClick="{{ newReminder }}" disabled="{{ reminderDisabled }}">＋ New reminder (General)</button>
-          <button type="button" class="aka-action" onClick="{{ openReminders }}" disabled="{{ reminderDisabled }}">Manage reminders</button>
-          <button type="button" class="aka-action" onClick="{{ refreshToday }}" disabled="{{ reminderDisabled }}">Refresh</button>
+          <sc-if value="{{ isToday }}"><button type="button" class="aka-action" onClick="{{ openReminders }}">Manage reminders</button></sc-if>
+          <button type="button" class="aka-action" onClick="{{ editReminderSchedules }}" disabled="{{ reminderDisabled }}">Edit schedules</button>
+          <button type="button" class="aka-action" onClick="{{ openReminderSettings }}" disabled="{{ reminderDisabled }}">Reminder settings</button>
+          <button type="button" class="aka-action" onClick="{{ refreshReminders }}">Refresh</button>
         </div>
+        <sc-if value="{{ isToday }}">
         <div role="status" aria-live="polite" style="color:var(--text-secondary);font-size:.9rem">{{ todayStatus }}</div>
         <sc-if value="{{ todayReady }}">
           <div class="aka-today-grid">
             <sc-for list="{{ todayGroups }}" as="group">
-              <section class="aka-today-card">
-                <h2>{{ group.label }} · {{ group.count }}</h2>
-                <sc-if value="{{ group.empty }}"><p>None.</p></sc-if>
+              <button type="button" class="aka-today-card aka-summary-card" aria-label="{{ group.openLabel }}" onClick="{{ group.open }}">
+                <span role="heading" aria-level="2">{{ group.label }} · {{ group.count }}</span>
+                <sc-if value="{{ group.empty }}"><span class="aka-summary-note">None.</span></sc-if>
                 <sc-for list="{{ group.items }}" as="item">
-                  <div style="padding:9px 0;border-top:1px solid var(--border-color)">
+                  <span style="display:block;padding:9px 0;border-top:1px solid var(--border-color)">
                     <strong>{{ item.title }}</strong>
-                    <p>{{ item.source }} · {{ item.when }}</p>
-                  </div>
+                    <span class="aka-summary-note">{{ item.source }} · {{ item.when }}</span>
+                  </span>
                 </sc-for>
-                <sc-if value="{{ group.more }}"><p>More available in Reminders.</p></sc-if>
-              </section>
+                <sc-if value="{{ group.more }}"><span class="aka-summary-note">Open all reminders in this view.</span></sc-if>
+              </button>
             </sc-for>
-            <section class="aka-today-card"><h2>Completed today · {{ todayCompleted }}</h2><p>Completed occurrences, using this device's calendar day. Other reminder groups include future dates.</p></section>
+            <button type="button" class="aka-today-card aka-summary-card" aria-label="Open completed reminders for today" onClick="{{ openCompletedToday }}"><span role="heading" aria-level="2">Completed today · {{ todayCompleted }}</span><span class="aka-summary-note">Open completed reminders for this device's calendar day.</span></button>
           </div>
         </sc-if>
-        <sc-if value="{{ isToday }}">
           <div class="aka-today-grid">
             <section class="aka-today-card"><h2>Daily board</h2><p>Open the existing weekday/weekend schedule.</p><button type="button" class="aka-action" onClick="{{ goBoard }}">View board</button></section>
             <section class="aka-today-card"><h2>Channel</h2><p>Open claims and conflict decisions in the existing Channel.</p><button type="button" class="aka-action" onClick="{{ goChannel }}">Open channel</button></section>
             <section class="aka-today-card"><h2>Connections</h2><p>Review app connections and health findings in Hub.</p><button type="button" class="aka-action" onClick="{{ goHub }}">Open hub</button></section>
           </div>
         </sc-if>
-        <sc-if value="{{ isReminders }}"><p style="color:var(--text-secondary)">Manage all categories, recurrence, location conditions and history in the existing reminder panel. Use its folder selector for reminders outside General.</p></sc-if>
+        <sc-if value="{{ isReminders }}">
+          <section aria-label="Reminder list" style="display:flex;flex-direction:column;gap:14px;min-width:0">
+            <nav aria-label="Reminder views" style="display:flex;gap:8px;flex-wrap:wrap">
+              <sc-for list="{{ reminderViews }}" as="view"><button type="button" class="aka-nav-btn" aria-pressed="{{ view.selected }}" onClick="{{ view.open }}">{{ view.label }}</button></sc-for>
+            </nav>
+            <div class="aka-reminder-filters">
+              <label><span class="aka-contract-note">Search reminders</span><input class="aka-contract-field" type="search" placeholder="Search by title" maxLength="120" value="{{ reminderFilters.search }}" onChange="{{ setReminderSearch }}"></label>
+              <label><span class="aka-contract-note">Originating application</span><select class="aka-contract-field" value="{{ reminderFilters.source }}" onChange="{{ setReminderSource }}"><option value="">All applications</option><sc-for list="{{ reminderSources }}" as="source"><option value="{{ source.key }}">{{ source.label }}</option></sc-for></select></label>
+              <label><span class="aka-contract-note">Category</span><select class="aka-contract-field" value="{{ reminderFilters.category }}" onChange="{{ setReminderCategory }}"><option value="">All categories</option><sc-for list="{{ reminderCategories }}" as="category"><option value="{{ category.key }}">{{ category.label }}</option></sc-for></select></label>
+              <label><span class="aka-contract-note">From date</span><input class="aka-contract-field" type="date" value="{{ reminderFilters.from }}" onChange="{{ setReminderFrom }}" disabled="{{ reminderDatesDisabled }}" aria-describedby="reminder-date-help"></label>
+              <label><span class="aka-contract-note">To date</span><input class="aka-contract-field" type="date" value="{{ reminderFilters.to }}" onChange="{{ setReminderTo }}" disabled="{{ reminderDatesDisabled }}" aria-describedby="reminder-date-help"></label>
+            </div>
+            <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><p id="reminder-date-help" class="aka-contract-note" style="margin:0;flex:1 1 220px">{{ reminderDateHelp }}</p><button type="button" class="aka-action" onClick="{{ clearReminderFilters }}">Clear filters</button></div>
+            <div role="status" aria-live="polite" class="aka-contract-note">{{ reminderListStatus }}</div>
+            <sc-if value="{{ reminderReady }}">
+              <div style="display:flex;flex-direction:column;gap:10px" aria-busy="{{ reminderLoading }}">
+                <sc-for list="{{ reminderRows }}" as="reminder">
+                  <article class="aka-reminder-row">
+                    <h3>{{ reminder.title }}</h3>
+                    <p>{{ reminder.sourceName }} · {{ reminder.categoryName }} · {{ reminder.statusLabel }}</p>
+                    <p>{{ reminder.when }} · {{ reminder.repeatLabel }}</p>
+                    <sc-if value="{{ reminder.body }}"><p style="white-space:pre-wrap">{{ reminder.body }}</p></sc-if>
+                    <sc-if value="{{ reminder.sourceUrl }}"><a href="{{ reminder.sourceUrl }}" target="_blank" rel="noopener noreferrer">Open source</a></sc-if>
+                  </article>
+                </sc-for>
+                <sc-if value="{{ reminderEmpty }}"><p class="aka-contract-note">No reminders match these filters.</p></sc-if>
+              </div>
+              <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span class="aka-contract-note">{{ reminderPageLabel }}</span><div style="display:flex;gap:8px"><button type="button" class="aka-action" onClick="{{ previousReminderPage }}" disabled="{{ reminderPreviousDisabled }}">Previous page</button><button type="button" class="aka-action" onClick="{{ nextReminderPage }}" disabled="{{ reminderNextDisabled }}">Next page</button></div></div>
+            </sc-if>
+          </section>
+        </sc-if>
       </section>
     </sc-if>
 
@@ -1649,6 +1693,9 @@ class Component extends DCLogic {
   _todayOwner = null;
   _todayStopped = false;
   _todayFlight = null;
+  _reminderRequest = 0;
+  _reminderFlight = null;
+  _reminderDebounce = null;
   stopTodayRead() {
     const flight=this._todayFlight;
     this._todayFlight=null;
@@ -1661,15 +1708,17 @@ class Component extends DCLogic {
       this.stopTodayRead();
       clearTimeout(this._todayQueued);
       if (this.bcPanel) { this.bcPanel.unmount(); this.bcPanel = null; }
-      this.setState({ today:null, todayStatus:'idle', todayMessage:'' });
+      ++this._reminderRequest;this.stopReminderRead();
+      this.setState({today:null,todayStatus:'idle',todayMessage:'',reminderSnapshot:null,reminderStatus:'idle',reminderMessage:'',
+        reminderFilters:{status:'scheduled',search:'',source:'',category:'',from:'',to:'',page:0},reminderSources:[]});
     }
     if(owner) {
       clearTimeout(this._todayQueued);
-      this._todayQueued=setTimeout(()=>this.loadToday(),0);
+      this._todayQueued=setTimeout(()=>this.refreshReminderWorkspace(),0);
     }
   }
   loadToday() {
-    if(this._todayStopped || !['today','reminders'].includes(this.state.view)) return;
+    if(this._todayStopped || this.state.view!=='today') return;
     const owner=this.state.session?.user?.id;
     if(!owner || !this.sb || !window.AkatsukiToday || navigator.onLine===false) {
       ++this._todayRequest;this.stopTodayRead();
@@ -1710,21 +1759,126 @@ class Component extends DCLogic {
     // Editors and due-reminder actions may finish after a summary read began.
     // Never publish that pre-action snapshot as the confirmed saved state.
     ++this._todayRequest;this.stopTodayRead();
-    this.setState({today:null,todayStatus:'idle',todayMessage:''});this.loadToday();
+    ++this._reminderRequest;this.stopReminderRead();
+    this.setState({today:null,todayStatus:'idle',todayMessage:'',reminderSnapshot:null,reminderStatus:'idle',reminderMessage:''},()=>this.refreshReminderWorkspace());
+  }
+  stopReminderRead() {
+    clearTimeout(this._reminderDebounce);this._reminderDebounce=null;
+    const flight=this._reminderFlight;this._reminderFlight=null;
+    if(flight)flight.cancel();
+  }
+  refreshReminderWorkspace() {
+    if(this.state.view==='today')return this.loadToday();
+    if(this.state.view==='reminders')return this.loadReminders();
+  }
+  loadReminders(recoverPage=true) {
+    if(this._todayStopped||this.state.view!=='reminders')return;
+    clearTimeout(this._reminderDebounce);this._reminderDebounce=null;
+    const ticket=this.accountTicket(),reader=window.AkatsukiReminders;
+    if(!ticket||!this.sb||!reader||navigator.onLine===false){
+      ++this._reminderRequest;this.stopReminderRead();
+      this.setState({reminderSnapshot:null,reminderStatus:'unavailable',reminderMessage:'Reminder list unavailable. Sign in and connect to refresh.'});return;
+    }
+    const filters={...this.state.reminderFilters},key=reader.key(filters);
+    const previous=this._reminderFlight;
+    if(previous&&previous.owner===ticket.owner&&previous.epoch===ticket.epoch&&previous.key===key)return previous.promise;
+    ++this._reminderRequest;this.stopReminderRead();
+    const request=this._reminderRequest,controller=typeof AbortController==='function'?new AbortController():null;
+    const flight={owner:ticket.owner,epoch:ticket.epoch,key,promise:null};this._reminderFlight=flight;
+    const current=()=>!this._todayStopped&&this.accountCurrent(ticket)&&this.state.view==='reminders'&&
+      this._reminderFlight===flight&&request===this._reminderRequest&&reader.key(this.state.reminderFilters)===key;
+    let rejectWait;
+    const stopped=new Promise((_resolve,reject)=>{rejectWait=reject;});
+    flight.cancel=()=>{controller?.abort();rejectWait(Error('Reminder read cancelled.'));};
+    const deadline=setTimeout(()=>{controller?.abort();rejectWait(Error('Reminder list timed out. Refresh to try again.'));},15000);
+    const saved=this.state.reminderSnapshot;
+    this.setState({reminderSnapshot:saved?.owner===ticket.owner&&saved.key===key?saved:null,reminderStatus:'loading',reminderMessage:''});
+    let restart=false;
+    flight.promise=(async()=>{
+      try {
+        const snapshot=await Promise.race([reader.load(this.sb,ticket.owner,filters,{signal:controller?.signal}),stopped]);
+        if(!current())return;
+        // A reminder may complete or be removed on another device between pages.
+        // Recover to the first page once; never keep an empty, unreachable page.
+        if(recoverPage&&filters.page>0&&snapshot.total<=filters.page*snapshot.pageSize){restart=true;return;}
+        const sources=new Map(this.state.reminderSources.map(source=>[source.key,source]));
+        for(const source of snapshot.sources)sources.set(source.key,source);
+        this.setState({reminderSnapshot:snapshot,reminderSources:[...sources.values()],reminderStatus:'ready',reminderMessage:''});
+      }catch(e){
+        if(current()){
+          if(recoverPage&&filters.page>0&&e.code==='REMINDER_PAGE_OUT_OF_RANGE')restart=true;
+          else this.setState({reminderSnapshot:null,reminderStatus:'unavailable',reminderMessage:e.message||'Reminder list unavailable. Refresh to try again.'});
+        }
+      }finally{
+        clearTimeout(deadline);
+        const retry=restart&&current();
+        if(this._reminderFlight===flight)this._reminderFlight=null;
+        if(retry)this.setState({reminderFilters:{...filters,page:0},reminderSnapshot:null},()=>{
+          if(this.accountCurrent(ticket)&&this.state.view==='reminders'&&reader.key(this.state.reminderFilters)===reader.key({...filters,page:0}))this.loadReminders(false);
+        });
+      }
+    })();
+    return flight.promise;
+  }
+  openReminderList(status='scheduled',todayOnly=false,ticket=this.accountTicket()) {
+    const reader=window.AkatsukiReminders;
+    if(!this.accountCurrent(ticket)||!reader||!reader.statuses.some(view=>view.key===status))return;
+    if(this.state.view==='contracts'&&!this.registryMayNavigate())return;
+    ++this._reminderRequest;this.stopReminderRead();
+    this.setState({reminderFilters:reader.defaultFilters(status,new Date(),todayOnly),reminderSnapshot:null,reminderStatus:'idle',reminderMessage:''},()=>{
+      if(!this.accountCurrent(ticket))return;
+      if(this.state.view==='reminders')this.loadReminders();else this.selectView('reminders');
+    });
+  }
+  selectReminderStatus(status,ticket) {
+    const reader=window.AkatsukiReminders;
+    if(!this.accountCurrent(ticket)||this.state.view!=='reminders'||!reader||!reader.statuses.some(view=>view.key===status)||this.state.reminderFilters.status===status)return;
+    const {search,source,category}=this.state.reminderFilters;
+    this.updateReminderFilters({...reader.defaultFilters(status),search,source,category},ticket);
+  }
+  updateReminderFilters(filters,ticket,delay=0) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='reminders')return;
+    ++this._reminderRequest;this.stopReminderRead();
+    this.setState({reminderFilters:filters,reminderSnapshot:null,reminderStatus:'loading',reminderMessage:''},()=>{
+      if(!this.accountCurrent(ticket)||this.state.view!=='reminders'||window.AkatsukiReminders?.key(this.state.reminderFilters)!==window.AkatsukiReminders?.key(filters))return;
+      clearTimeout(this._reminderDebounce);
+      if(delay)this._reminderDebounce=setTimeout(()=>{if(this.accountCurrent(ticket))this.loadReminders();},delay);
+      else this.loadReminders();
+    });
+  }
+  editReminderFilter(field,value,ticket) {
+    if(!['search','source','category','from','to'].includes(field))return;
+    this.updateReminderFilters({...this.state.reminderFilters,[field]:value,page:0},ticket,field==='search'?250:0);
+  }
+  clearReminderFilters(ticket) {
+    this.updateReminderFilters({status:this.state.reminderFilters.status,search:'',source:'',category:'',from:'',to:'',page:0},ticket);
+  }
+  changeReminderPage(delta,ticket) {
+    if(!this.accountCurrent(ticket)||this.state.view!=='reminders'||this.state.reminderStatus!=='ready'||![-1,1].includes(delta))return;
+    const snapshot=this.state.reminderSnapshot,filters=this.state.reminderFilters;
+    if(snapshot?.owner!==ticket.owner||snapshot.key!==window.AkatsukiReminders?.key(filters))return;
+    const page=filters.page+delta;
+    if(page<0||page*snapshot.pageSize>=snapshot.total)return;
+    this.updateReminderFilters({...filters,page},ticket);
   }
   ensureReminderPanel() {
     const ticket=this.accountTicket();if(!ticket||!this.sb||!window.AkatsukiBroadcastPanel)return null;
-    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{this.remindersChanged(ticket);}}).mount();
+    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',owner:ticket.owner,hideLauncher:true,isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{this.remindersChanged(ticket);}}).mount();
     return this.bcPanel;
   }
   showReminderPanel(newTask=false) {
     const panel=this.ensureReminderPanel();
     if(panel) newTask ? panel.openNew() : panel.open();
   }
+  showReminderSettings() {this.ensureReminderPanel()?.openSettings();}
   selectView(view) {
     if(!['today','reminders','channel','board','standing','hub','contracts'].includes(view)||view===this.state.view)return;
     if(this.state.view==='contracts'&&!this.registryMayNavigate())return;
     const next={view,compose:false};
+    if(this.state.view==='reminders'){
+      ++this._reminderRequest;this.stopReminderRead();
+      Object.assign(next,{reminderSnapshot:null,reminderStatus:'idle',reminderMessage:''});
+    }
     if(this.state.view==='hub'&&view!=='hub') {
       this._nameFlight=null;this._nameReviewedVisit=null;
       Object.assign(next,{nameReview:null,nameBusy:false,nameOpen:false,nameLabel:'',nameMsg:''});
@@ -1738,7 +1892,8 @@ class Component extends DCLogic {
     this.setState(next,()=>{
       if(view==='hub') this.nameRecovery(this.accountTicket());
       if(view==='contracts') this.loadContracts();
-      if(['today','reminders'].includes(view)) this.loadToday();
+      if(view==='today')this.loadToday();
+      if(view==='reminders')this.loadReminders();
     });
   }
   _contractsOwner = null;
@@ -2624,6 +2779,8 @@ class Component extends DCLogic {
 
   state = {
     view: 'today', dailyView: 'channel', today: null, todayStatus: 'idle', todayMessage: '', viewAs: null, compose: false, flare: false, board: 'weekday',
+    reminderFilters:{status:'scheduled',search:'',source:'',category:'',from:'',to:'',page:0},
+    reminderSnapshot:null,reminderStatus:'idle',reminderMessage:'',reminderSources:[],
     contractsTab:'apps', contractsSearch:'', contractsDataOwner:null, contractsStatus: 'idle', contractsMessage: '', contractApps: [], contractServices: [], contractServiceKey: '', contractVersions: [], contractVersionsStatus: 'idle', contractVersionsMessage: '',
     registrationKind:null,registrationDraft:null,registrationBusy:false,registrationMessage:'',registrationError:false,registryActionNotice:'',
     managedService:'',managedRows:[],managedStatus:'idle',managedStatusMessage:'',managedEditor:null,managedBusy:false,managedMessage:'',managedError:false,
@@ -2667,8 +2824,10 @@ class Component extends DCLogic {
     this.onTodayRefresh=()=>{
       if(navigator.onLine===false){
         ++this._todayRequest;this.stopTodayRead();
-        this.setState({today:null,todayStatus:'unavailable',todayMessage:'Reminder data unavailable. Sign in and connect to refresh.'});
-      }else if(document.visibilityState!=='hidden')this.loadToday();
+        ++this._reminderRequest;this.stopReminderRead();
+        this.setState({today:null,todayStatus:'unavailable',todayMessage:'Reminder data unavailable. Sign in and connect to refresh.',
+          reminderSnapshot:null,reminderStatus:'unavailable',reminderMessage:'Reminder list unavailable. Sign in and connect to refresh.'});
+      }else if(document.visibilityState!=='hidden')this.refreshReminderWorkspace();
     };
     window.addEventListener('focus',this.onTodayRefresh);
     window.addEventListener('online',this.onTodayRefresh);
@@ -2693,6 +2852,7 @@ class Component extends DCLogic {
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
     this._todayStopped=true; ++this._todayRequest; this.stopTodayRead();clearTimeout(this._todayQueued);clearInterval(this._todayTimer);clearInterval(this._contractHealthTimer);
+    ++this._reminderRequest;this.stopReminderRead();
     this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
@@ -2927,6 +3087,19 @@ class Component extends DCLogic {
     const isToday=S.view==='today', isReminders=S.view==='reminders', isDaily=['channel','board','standing'].includes(S.view);
     const todaySnapshot=window.AkatsukiToday?.visible(S.today,S.session?.user?.id);
     const todayReady=!!todaySnapshot && ['ready','loading'].includes(S.todayStatus) && navigator.onLine!==false;
+    const reminderReader=window.AkatsukiReminders,reminderTicket=this.accountTicket(),reminderFilters=S.reminderFilters;
+    const reminderSnapshot=S.reminderSnapshot,reminderLoading=S.reminderStatus==='loading';
+    const reminderReady=isReminders&&!!reminderTicket&&!!reminderReader&&reminderSnapshot?.owner===reminderTicket.owner&&
+      reminderSnapshot.key===reminderReader.key(reminderFilters)&&['ready','loading'].includes(S.reminderStatus)&&navigator.onLine!==false;
+    const reminderRows=reminderReady?reminderSnapshot.rows:[];
+    const reminderSources=new Map();
+    if(isReminders&&reminderReader){
+      for(const key of ['akatsuki','wf','rm','chatak','cost','cal','sukkiri','travel','weather'])reminderSources.set(key,{key,label:reminderReader.appName(key)});
+      for(const source of S.reminderSources)reminderSources.set(source.key,source);
+      if(reminderFilters.source)reminderSources.set(reminderFilters.source,{key:reminderFilters.source,label:reminderReader.appName(reminderFilters.source)});
+    }
+    const reminderEdit=field=>event=>this.editReminderFilter(field,event.target.value,reminderTicket);
+    const reminderRange=reminderReady&&reminderSnapshot.total?`${reminderSnapshot.page*reminderSnapshot.pageSize+1}–${reminderSnapshot.page*reminderSnapshot.pageSize+reminderRows.length}`:'0';
     const current=(on)=>on?'page':'false';
     const registryView=window.AkatsukiContractsView;
     const registryReady=!!registryView && !!S.session?.user?.id && S.contractsDataOwner===S.session.user.id &&
@@ -3179,10 +3352,31 @@ class Component extends DCLogic {
       goToday:()=>this.selectView('today'),goReminders:()=>this.selectView('reminders'),
       goDaily:()=>this.selectView(S.dailyView||'channel'),goHub:()=>this.selectView('hub'),goContracts:()=>this.selectView('contracts'),
       reminderDisabled:!S.session||!window.AkatsukiBroadcastPanel,
-      openReminders:()=>this.showReminderPanel(),newReminder:()=>this.showReminderPanel(true),refreshToday:()=>this.loadToday(),
-      todayReady,todayGroups:todayReady?todaySnapshot.groups:[],todayCompleted:todayReady?todaySnapshot.completed:'—',
+      openReminders:()=>this.openReminderList('scheduled',false,reminderTicket),
+      newReminder:()=>{if(this.accountCurrent(reminderTicket))this.showReminderPanel(true);},
+      editReminderSchedules:()=>{if(this.accountCurrent(reminderTicket))this.showReminderPanel();},
+      openReminderSettings:()=>{if(this.accountCurrent(reminderTicket))this.showReminderSettings();},
+      refreshReminders:()=>{if(this.accountCurrent(reminderTicket))this.refreshReminderWorkspace();},
+      openCompletedToday:()=>this.openReminderList('completed',true,reminderTicket),
+      todayReady,todayGroups:todayReady?todaySnapshot.groups.map(group=>({...group,
+        openLabel:`Open ${group.label} reminders`,open:()=>this.openReminderList(group.key,false,reminderTicket),
+        items:group.items.map(item=>({...item,source:reminderReader?.appName(item.source)||item.source}))})):[],todayCompleted:todayReady?todaySnapshot.completed:'—',
       todayStatus:todayReady?(S.todayStatus==='loading'?'Refreshing reminders… Showing last verified results from ':'Shared reminders · refreshed ')+new Date(todaySnapshot.updated).toLocaleTimeString() :
         !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
+      reminderReady,reminderRows,reminderLoading,reminderFilters,reminderEmpty:reminderReady&&!reminderRows.length,
+      reminderViews:(reminderReader?.statuses||[]).map(view=>({...view,selected:view.key===reminderFilters.status,
+        open:()=>this.selectReminderStatus(view.key,reminderTicket)})),
+      reminderCategories:reminderReader?.categories||[],reminderSources:[...reminderSources.values()].sort((a,b)=>a.label.localeCompare(b.label)||a.key.localeCompare(b.key)),
+      setReminderSearch:reminderEdit('search'),setReminderSource:reminderEdit('source'),setReminderCategory:reminderEdit('category'),
+      setReminderFrom:reminderEdit('from'),setReminderTo:reminderEdit('to'),clearReminderFilters:()=>this.clearReminderFilters(reminderTicket),
+      reminderDatesDisabled:!reminderReader?.hasDate(reminderFilters.status),
+      reminderDateHelp:reminderFilters.status==='completed'?'Filter by completion date on this device. Clear dates to browse older history.':reminderReader?.hasDate(reminderFilters.status)?'Filter by the scheduled or snoozed date on this device.':'This view has no fixed scheduled date.',
+      reminderListStatus:reminderReady?(reminderLoading?'Refreshing reminders… Showing last verified results from ':'Reminders refreshed ')+new Date(reminderSnapshot.updated).toLocaleTimeString():
+        !S.session?'Sign in to view your reminders.':reminderLoading?'Loading reminders…':S.reminderMessage||'Reminder list unavailable. Refresh to try again.',
+      reminderPageLabel:reminderReady?`Showing ${reminderRange} of ${reminderSnapshot.total} reminders`:'',
+      reminderPreviousDisabled:!reminderReady||reminderLoading||reminderFilters.page===0,
+      reminderNextDisabled:!reminderReady||reminderLoading||(reminderFilters.page+1)*reminderSnapshot.pageSize>=reminderSnapshot.total,
+      previousReminderPage:()=>this.changeReminderPage(-1,reminderTicket),nextReminderPage:()=>this.changeReminderPage(1,reminderTicket),
       reloadContracts:()=>this.loadContracts(),contractsReady:registryReady,
       registryEditorLocked,registrySubmitBlocked:registryPending||!!this._registryReconcile||navigator.onLine===false,
       registryOfflineCancel:registryEditorLocked&&!registryPending&&!registryReady,
@@ -3369,7 +3563,7 @@ class Component extends DCLogic {
       viewerOptions: [{ value: 'attacker', label: 'Executive' }, { value: 'ally', label: 'Cleaning' }],
       setViewAs: (v) => this.setState({ viewAs: v }),
       pageTitle: isContracts ? 'Contracts' : isToday ? 'Today' : isReminders ? 'Reminders' : S.view === 'channel' ? 'Before the day locks' : S.view === 'board' ? 'The board' : S.view === 'hub' ? 'The hub' : 'Standing',
-      pageSub: isContracts ? 'Application and service registry, contract library and future integration management.' : isToday ? new Date().toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}) : isReminders ? 'Shared tasks, schedules and reminder history.' : S.view === 'channel' ? 'Every squad posts its claims here, where the conflict can be seen — not resolved silently inside the clash resolver.'
+      pageSub: isContracts ? 'Application and service registry, contract library and future integration management.' : isToday ? new Date().toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}) : isReminders ? 'Browse reminders and completed history across your applications.' : S.view === 'channel' ? 'Every squad posts its claims here, where the conflict can be seen — not resolved silently inside the clash resolver.'
         : S.view === 'board' ? 'One base squad owns the day. Timed interrupts block it. Weekday and weekend boards are separate.'
         : S.view === 'hub' ? 'Legacy app cards, message routes, sources and health. Independent service metadata is managed separately in Contracts.'
         : 'Attackers are the source. Allies carry a mark for being let in; it deepens with use and fades when quiet.',

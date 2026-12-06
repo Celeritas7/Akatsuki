@@ -15,10 +15,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       window.fixtureMode='ready';window.fixtureReminderMode='ready';window.fixtureReads=[];window.fixtureWrites=[];
       const data={
         akatsuki_task_status:[
-          {id:'arrival',user_id:owner,display_title:'Fixture arrival',source_app:'akatsuki',status:'waiting_for_arrival',next_show_at:'2020-01-01T10:00:00Z'},
-          {id:'condition',user_id:owner,display_title:'Fixture condition',source_app:'cost',status:'waiting_for_conditions',next_show_at:'2020-01-02T10:00:00Z'},
-          {id:'scheduled',user_id:owner,display_title:'Fixture scheduled',source_app:'chatak',status:'scheduled',next_show_at:'2090-01-01T10:00:00Z'},
-          {id:'snoozed',user_id:owner,display_title:'Fixture snoozed',source_app:'akatsuki',status:'snoozed',next_show_at:'2090-01-02T10:00:00Z'}
+          {id:'arrival',user_id:owner,source_task_id:'arrival-source',display_title:'Fixture arrival',source_app:'akatsuki',status:'waiting_for_arrival',next_show_at:'2020-01-01T10:00:00Z'},
+          {id:'condition',user_id:owner,source_task_id:'condition-source',occurrence_id:'condition-occurrence',display_title:'Fixture condition',source_app:'cost',status:'waiting_for_conditions',next_show_at:'2020-01-02T10:00:00Z'},
+          {id:'scheduled',user_id:owner,source_task_id:'scheduled-source',occurrence_id:'scheduled-occurrence',display_title:'Fixture scheduled',source_app:'chatak',status:'scheduled',next_show_at:'2090-01-01T10:00:00Z'},
+          {id:'snoozed',user_id:owner,source_task_id:'snoozed-source',occurrence_id:'snoozed-occurrence',display_title:'Fixture snoozed',source_app:'akatsuki',status:'snoozed',next_show_at:'2090-01-02T10:00:00Z'}
+        ],
+        akatsuki_broadcasts:[
+          {id:'condition-occurrence',user_id:owner,task_id:'condition',title:'Fixture condition',body:'',category:'expenses',repeat_days:0,state:'scheduled',show_at:'2020-01-02T10:00:00Z'},
+          {id:'scheduled-occurrence',user_id:owner,task_id:'scheduled',title:'Fixture scheduled',body:'',category:'general',repeat_days:0,state:'scheduled',show_at:'2090-01-01T10:00:00Z'},
+          {id:'snoozed-occurrence',user_id:owner,task_id:'snoozed',title:'Fixture snoozed',body:'',category:'general',repeat_days:0,state:'scheduled',show_at:'2090-01-02T10:00:00Z'}
         ],
         akatsuki_contract_apps:[{user_id:owner,app_key:'fixture-app',name:'Fixture App',lifecycle:'proposed',offline_capable:true}],
         akatsuki_contract_services:[{user_id:owner,service_key:'fixture-service',name:'Fixture Service',lifecycle:'active',maintainer:'Fixture Team'}],
@@ -226,10 +231,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const heading=title=>page.getByRole('heading',{name:title,exact:true});
     const choose=(label)=>bottom.getByRole('button',{name:label,exact:true}).click();
     const fits=async label=>assert(await page.locator('body').evaluate(e=>e.scrollWidth<=window.innerWidth+2),label+' must fit the viewport');
-    await overview.getByText('akatsuki · On eligible arrival · No fixed time',{exact:true}).waitFor();
-    await overview.getByText('cost · Waiting for matching time or place',{exact:true}).waitFor();
-    await overview.getByText(/chatak · Scheduled for /).waitFor();
-    await overview.getByText(/akatsuki · Snoozed until /).waitFor();
+    await overview.getByText('Akatsuki · On eligible arrival · No fixed time',{exact:true}).waitFor();
+    await overview.getByText('Cost · Waiting for matching time or place',{exact:true}).waitFor();
+    await overview.getByText(/Chatak · Scheduled for /).waitFor();
+    await overview.getByText(/Akatsuki · Snoozed until /).waitFor();
     assert(!((await overview.innerText()).includes('2020')));
     for(const width of [320,390,820]){
       await page.setViewportSize({width,height:844});
@@ -238,6 +243,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       const sizes=await bottom.locator('button').evaluateAll(nodes=>nodes.map(n=>({width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height})));
       assert.equal(sizes.length,5);assert(sizes.every(s=>s.width>=44&&s.height>=44));
       await choose('Reminders');await heading('Reminders').waitFor();
+      await page.getByRole('navigation',{name:'Reminder views',exact:true}).getByRole('button',{name:'Waiting for arrival',exact:true}).click();
       await overview.getByText('Fixture arrival',{exact:true}).waitFor();
       await fits('Reminders '+width);
       await choose('Today');await heading('Today').waitFor();
@@ -247,7 +253,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     await page.getByText('Folder · General',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Add task',exact:true}).waitFor();
     await page.getByRole('button',{name:'Close',exact:true}).click();
-    await overview.getByRole('button',{name:'Manage reminders',exact:true}).click();
+    await overview.getByRole('button',{name:'Edit schedules',exact:true}).click();
     await page.getByRole('button',{name:/Shopping/}).waitFor();
     await page.getByRole('button',{name:'Close',exact:true}).click();
     await page.getByRole('button',{name:'Settings',exact:true}).click();

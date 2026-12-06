@@ -1,0 +1,327 @@
+// UX2 exercises the actual application, with account-owned fixture data and
+// every external request intercepted or blocked. No hosted account or write.
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright');
+const ORIGIN='https://reminder-browsing-fixture.test';
+const NOW='2026-12-07T03:00:00Z',TODAY='2026-12-07';
+
+function installClient(){
+  if(window.fixtureClient)return;
+  let owner='owner-a';const listeners=new Set(),pending=new Set();
+  window.fixtureReads=[];window.fixtureWrites=[];window.fixturePermissionRequests=0;
+  window.fixtureHold=false;window.fixtureFail=false;window.fixtureIgnoreAbort=false;
+  if(window.Notification)Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>{
+    fixturePermissionRequests++;return 'denied';
+  }});
+  const session=()=>owner?{user:{id:owner,email:owner+'@example.test'},access_token:owner+'-token'}:null;
+  window.fixtureSwitch=id=>{owner=id;for(const fn of listeners)fn(id?'SIGNED_IN':'SIGNED_OUT',session());};
+  window.fixtureRelease=account=>{
+    if(!account)fixtureHold=false;
+    for(const p of [...pending])if(!account||p.owner===account)p.finish();
+  };
+  function dataFor(account){
+    const status=[],occurrences=[];
+    const add=(key,title,state,source,category,time,repeat=0)=>{
+      const task={id:key+'-'+account,user_id:account,source_app:source,source_task_id:key+'-source',
+        source_url:'https://source.example.test/'+key,display_title:title,status:state,
+        occurrence_id:key+'-active-'+account,next_show_at:time};
+      status.push(task);
+      occurrences.push({id:task.occurrence_id,user_id:account,task_id:task.id,title,body:'Fixture detail for '+title,
+        category,repeat_days:repeat,state:state==='paused'?'paused':'scheduled',due_at:time,show_at:time});
+      return task;
+    };
+    const recurring=add('repeat',account==='owner-a'?'Weekly review — next occurrence':'Other account — next occurrence',
+      'scheduled','wf','daily','2026-12-08T03:00:00Z',7);
+    add('expense','Upcoming expense check','scheduled','cost','expenses','2026-12-09T03:00:00Z');
+    add('due','Due receipt','pending','cost','expenses','2026-12-07T01:00:00Z');
+    add('snoozed','Snoozed inbox','snoozed','chatak','general','2026-12-07T06:00:00Z');
+    add('paused','Paused filing','paused','akatsuki','files','2026-12-08T04:00:00Z');
+    add('condition','Waiting expense condition','waiting_for_conditions','cost','expenses','2020-01-01T03:00:00Z');
+    status.push({id:'arrival-'+account,user_id:account,source_app:'akatsuki',source_task_id:'arrival-source',
+      source_url:null,display_title:'Arrival pickup',status:'waiting_for_arrival',
+      occurrence_id:'previous-arrival-'+account,next_show_at:'2020-01-01T03:00:00Z'});
+    const done=(id,title,time,source='wf',category='general',taskId=id+'-task',repeat=0)=>{
+      occurrences.push({id:id+'-'+account,user_id:account,task_id:taskId,title,body:'Preserved completed detail',
+        category,repeat_days:repeat,state:'done',done_at:time,done_by:'akatsuki',
+        task:{id:taskId,user_id:account,source_app:source,source_task_id:taskId===recurring.id?'repeat-source':id+'-source',
+          source_url:'https://source.example.test/'+id}});
+    };
+    done('repeat-done','Weekly review — completed occurrence','2026-12-07T02:55:00Z','wf','daily',recurring.id,7);
+    for(let i=1;i<=30;i++)done('archive-'+String(i).padStart(2,'0'),'Completed archive '+String(i).padStart(2,'0'),
+      new Date(Date.parse('2026-12-07T02:00:00Z')-i*60000).toISOString(),i%2?'chatak':'wf');
+    done('yesterday','Yesterday completed review','2026-12-06T03:00:00Z');
+    done('older','Older completed review','2026-11-01T03:00:00Z');
+    return {akatsuki_task_status:status,akatsuki_broadcasts:occurrences,
+      akatsuki_reminder_settings:[{user_id:account,default_snooze_minutes:45}],akatsuki_push_subscriptions:[]};
+  }
+  const value=(row,key)=>key.split('.').reduce((r,k)=>r?.[k],row);
+  const literal=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const like=pattern=>{
+    let regex='';for(let i=0;i<pattern.length;i++){
+      const char=pattern[i];
+      if(char==='\\'&&i+1<pattern.length)regex+=literal(pattern[++i]);
+      else regex+=char==='%'?'.*':char==='_'?'.':literal(char);
+    }
+    return new RegExp('^'+regex+'$','i');
+  };
+  const cmp=(a,b)=>{
+    if(typeof a==='string'&&typeof b==='string'&&/^\d{4}-\d\d-\d\dT/.test(a)&&/^\d{4}-\d\d-\d\dT/.test(b))
+      return Date.parse(a)-Date.parse(b);
+    return a===b?0:a==null?-1:b==null?1:a<b?-1:1;
+  };
+  const client={auth:{getSession:async()=>({data:{session:session()}}),
+    onAuthStateChange:fn=>{listeners.add(fn);return {data:{subscription:{unsubscribe:()=>listeners.delete(fn)}}};},
+    signOut:async()=>{fixtureSwitch(null);return {};}
+  },rpc:async(name,args)=>{
+    if(name!=='akatsuki_broadcast_feed')fixtureWrites.push({method:'rpc',name,args});
+    return {data:[],error:null};
+  },from(table){
+    const account=owner,filters=[],orders=[];let fields='',options={},limit=null,range=null,signal;
+    const read=single=>new Promise(resolve=>{
+      const isList=fields.includes('occurrence_id')||fields.includes('task:akatsuki_tasks!inner')||
+        table==='akatsuki_broadcasts'&&filters.some(([m,k])=>m==='in'&&k==='id');
+      const entry={table,owner:account,fields,filters:[...filters],orders:[...orders],range,limit,isList,
+        head:!!options.head,aborted:false,settled:false};fixtureReads.push(entry);
+      const p={owner:account,finish(){
+        if(entry.settled)return;entry.settled=true;pending.delete(p);signal?.removeEventListener('abort',abort);
+        if(isList&&(fixtureFail||!navigator.onLine))return resolve({data:null,error:{message:'Fixture network unavailable'},count:null});
+        let rows=(dataFor(account)[table]||[]).filter(row=>filters.every(([method,key,operand,extra])=>{
+          const actual=value(row,key),comparison=cmp(actual,operand);
+          return method==='eq'||method==='is'?actual===operand:method==='neq'?actual!==operand:
+            method==='in'?operand.includes(actual):method==='gte'?comparison>=0:method==='gt'?comparison>0:
+            method==='lt'?comparison<0:method==='lte'?comparison<=0:method==='ilike'?like(operand).test(actual||''):
+            method==='filter'&&operand==='imatch'?new RegExp(extra,'i').test(actual||''):
+            method==='not'&&operand==='is'?actual!==extra:true;
+        }));
+        const count=rows.length;
+        rows.sort((a,b)=>{for(const [key,opts] of orders){const c=cmp(value(a,key),value(b,key));if(c)return opts.ascending===false?-c:c;}return 0;});
+        if(range)rows=rows.slice(range[0],range[1]+1);
+        if(limit!=null)rows=rows.slice(0,limit);
+        entry.ids=rows.map(r=>r.id);
+        resolve({data:options.head?null:single?rows[0]||null:rows,error:null,count:options.count==='exact'?count:null});
+      }};
+      const abort=()=>{
+        entry.aborted=true;if(fixtureIgnoreAbort)return;
+        if(entry.settled)return;entry.settled=true;pending.delete(p);
+        resolve({data:null,error:{message:'Fixture cancelled'},count:null});
+      };
+      if(signal?.aborted){abort();if(!fixtureIgnoreAbort)return;}
+      signal?.addEventListener('abort',abort,{once:true});
+      if(isList&&fixtureHold)pending.add(p);else p.finish();
+    });
+    const q={select(selected,opts){fields=selected;options=opts||{};return q;},
+      order(key,opts={}){orders.push([key,opts]);return q;},limit(n){limit=n;return q;},
+      range(from,to){range=[from,to];return q;},abortSignal(s){signal=s;return q;},
+      maybeSingle:()=>read(true),single:()=>read(true),then:(resolve,reject)=>read(false).then(resolve,reject)};
+    for(const method of ['eq','is','neq','in','gte','gt','lt','lte','ilike','not','filter'])q[method]=(...args)=>{filters.push([method,...args]);return q;};
+    for(const method of ['insert','update','upsert','delete'])q[method]=(...args)=>{fixtureWrites.push({table,method,args});return q;};
+    return q;
+  }};
+  window.fixtureClient=client;window.supabase={createClient:()=>client};
+}
+
+async function fixturePage(browser,width=1200){
+  const context=await browser.newContext({viewport:{width,height:width===820?1180:850},isMobile:width<900,
+    hasTouch:width<900,timezoneId:'Asia/Tokyo',locale:'en-US',serviceWorkers:'block'});
+  const page=await context.newPage(),errors=[],transports=[];page.setDefaultTimeout(7000);
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.clock.setFixedTime(new Date(NOW));
+  const root=process.cwd(),umd=(pkg,file)=>fs.readFileSync(path.join(path.dirname(require.resolve(pkg+'/package.json')),'umd',file),'utf8');
+  await page.addInitScript({content:umd('react','react.production.min.js')+'\n'+umd('react-dom','react-dom.production.min.js')+
+    '\nlocalStorage.setItem("akatsuki_loc_on","0");'});
+  await page.route('**/*',route=>{
+    const u=new URL(route.request().url());
+    if(u.hostname==='cdn.jsdelivr.net'&&u.pathname.includes('supabase-js'))
+      return route.fulfill({contentType:'application/javascript',body:'('+installClient.toString()+')();'});
+    if(u.origin!==ORIGIN){
+      if(/\/rest\/v1|\/auth\/v1|\.supabase\./.test(u.href))transports.push(u.href);
+      return route.abort();
+    }
+    if(u.pathname==='/js/config.js')return route.fulfill({contentType:'application/javascript',
+      body:"window.AKATSUKI_CONFIG={SUPABASE_URL:'https://fixture.invalid',SUPABASE_ANON_KEY:'fixture'};window.AKATSUKI_BUILD='fixture';"});
+    const file=path.resolve(root,'.'+(u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname)));
+    if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.fulfill({status:404,body:'Not found'});
+    return route.fulfill({path:file});
+  });
+  await page.goto(ORIGIN+'/');
+  const nav=page.getByRole('navigation',{name:width>=900?'Primary navigation':'Sections',exact:true});
+  const choose=async name=>{
+    if(width<900&&['Channel','Board','Standing'].includes(name)){
+      await nav.getByRole('button',{name:'Daily',exact:true}).click();
+      await page.getByRole('navigation',{name:'Daily sections',exact:true}).getByRole('button',{name:new RegExp(name)}).click();
+    }else await nav.getByRole('button',{name:new RegExp(name)}).click();
+  };
+  const list=page.getByRole('region',{name:'Reminder list',exact:true});
+  const view=name=>page.getByRole('navigation',{name:'Reminder views',exact:true}).getByRole('button',{name,exact:true}).click();
+  const title=name=>list.getByRole('heading',{name,exact:true});
+  await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
+  await page.getByRole('region',{name:'Reminder overview',exact:true}).getByText('Weekly review — next occurrence',{exact:true}).waitFor();
+  return {context,page,list,choose,view,title,errors,transports};
+}
+
+test('UX2 cards, direct lists, completed occurrences, filters and settings work at desktop, phone and tablet widths', {timeout:150000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    for(const width of [320,390,820,1200]){
+      const {context,page,list,choose,view,title,errors,transports}=await fixturePage(browser,width);
+      const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+      await overview.getByRole('button',{name:'Open Upcoming reminders',exact:true}).click();
+      await page.getByRole('heading',{name:'Reminders',exact:true}).waitFor();
+      await title('Weekly review — next occurrence').waitFor();
+      assert.equal(await list.getByRole('article').count(),2);
+      assert.equal(await list.evaluate(e=>!!e.closest('[role="dialog"]')),false,'the list is inline');
+      assert.equal(await page.getByRole('dialog').count(),0,'browsing opens no nested dialog');
+      const repeat=list.getByRole('article').filter({has:page.getByRole('heading',{name:'Weekly review — next occurrence',exact:true})});
+      assert.match(await repeat.innerText(),/Weekly Focus/);
+      assert.match(await repeat.innerText(),/Repeats weekly/);
+      const summaryReads=await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&!r.isList).length);
+      for(const [status,expected] of [['Due','Due receipt'],['Snoozed','Snoozed inbox'],['Paused','Paused filing'],
+        ['Waiting for conditions','Waiting expense condition'],['Waiting for arrival','Arrival pickup']]){
+        await view(status);await title(expected).waitFor();
+        assert.equal(await list.getByRole('article').count(),1);
+        if(status.startsWith('Waiting')||status==='Paused'){
+          assert.equal(await list.getByLabel('From date',{exact:true}).isDisabled(),true);
+          assert.equal(await list.getByLabel('To date',{exact:true}).isDisabled(),true);
+          assert(!((await list.getByRole('article').innerText()).includes('2020')),'conditions and arrival do not promise old alarm times');
+        }
+      }
+      assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_task_status'&&!r.isList).length),summaryReads,
+        'the Reminders page does not reread Today summaries');
+      await choose('Today');
+      await overview.getByRole('button',{name:'Open Due now reminders',exact:true}).click();
+      await title('Due receipt').waitFor();
+      await choose('Today');
+      await overview.getByRole('button',{name:'Open completed reminders for today',exact:true}).click();
+      await title('Weekly review — completed occurrence').waitFor();
+      assert.equal(await list.getByLabel('From date',{exact:true}).inputValue(),TODAY);
+      assert.equal(await list.getByLabel('To date',{exact:true}).inputValue(),TODAY);
+      assert.equal(await list.getByRole('article').count(),25);
+      assert.equal(await title('Weekly review — next occurrence').count(),0,'history shows completed occurrences rather than current status');
+      const completed=list.getByRole('article').filter({has:page.getByRole('heading',{name:'Weekly review — completed occurrence',exact:true})});
+      assert.match(await completed.innerText(),/Weekly Focus/,'origin stays Weekly Focus although Akatsuki acknowledged it');
+      assert.match(await completed.innerText(),/Preserved completed detail/);
+      const firstPage=await list.getByRole('heading',{level:3}).allTextContents();
+      await list.getByRole('button',{name:'Next page',exact:true}).click();
+      await title('Completed archive 30').waitFor();
+      assert.equal(await list.getByRole('article').count(),6);
+      assert.equal(await list.getByRole('button',{name:'Next page',exact:true}).isDisabled(),true);
+      const secondPage=await list.getByRole('heading',{level:3}).allTextContents();
+      assert(!secondPage.some(t=>firstPage.includes(t)),'completed pagination has no duplicates');
+      await list.getByRole('button',{name:'Previous page',exact:true}).click();
+      await title('Weekly review — completed occurrence').waitFor();
+      await list.getByLabel('Originating application',{exact:true}).selectOption('wf');
+      await page.waitForFunction(()=>document.querySelector('[aria-label="Reminder list"]')?.querySelectorAll('article').length===16);
+      await list.getByLabel('Category',{exact:true}).selectOption('daily');
+      await page.waitForFunction(()=>document.querySelector('[aria-label="Reminder list"]')?.querySelectorAll('article').length===1);
+      await list.getByLabel('Search reminders',{exact:true}).fill('weekly review');
+      await page.waitForFunction(()=>fixtureReads.some(r=>r.isList&&r.filters.some(f=>f[0]==='ilike'&&f[2]==='%weekly review%')));
+      await title('Weekly review — completed occurrence').waitFor();
+      const narrowed=await page.evaluate(()=>fixtureReads.filter(r=>r.fields.includes('task:akatsuki_tasks!inner')).at(-1));
+      assert(narrowed.filters.some(f=>f[0]==='eq'&&f[1]==='task.source_app'&&f[2]==='wf'));
+      assert(narrowed.filters.some(f=>f[0]==='eq'&&f[1]==='category'&&f[2]==='daily'));
+      assert(narrowed.filters.some(f=>f[0]==='eq'&&f[1]==='task.user_id'&&f[2]==='owner-a'));
+      assert.deepEqual(narrowed.range,[0,24],'filter changes reset completed pagination');
+      await list.getByRole('button',{name:'Clear filters',exact:true}).click();
+      await title('Weekly review — completed occurrence').waitFor();
+      assert.equal(await list.getByLabel('Search reminders',{exact:true}).inputValue(),'');
+      assert.equal(await list.getByLabel('From date',{exact:true}).inputValue(),'');
+      assert.equal(await list.getByLabel('To date',{exact:true}).inputValue(),'');
+      await view('Upcoming');await title('Weekly review — next occurrence').waitFor();
+      await view('Completed');await title('Weekly review — completed occurrence').waitFor();
+      assert.equal(await list.getByLabel('From date',{exact:true}).inputValue(),'2026-11-08');
+      assert.equal(await list.getByLabel('To date',{exact:true}).inputValue(),TODAY);
+      await list.getByLabel('From date',{exact:true}).fill('2026-12-06');
+      await list.getByLabel('To date',{exact:true}).fill('2026-12-06');
+      await title('Yesterday completed review').waitFor();
+      assert.equal(await list.getByRole('article').count(),1,'date range uses the completed occurrence date');
+      await list.getByLabel('From date',{exact:true}).fill('2026-11-01');
+      await list.getByLabel('To date',{exact:true}).fill('2026-11-01');
+      await title('Older completed review').waitFor();
+      assert.equal(await list.getByRole('article').count(),1,'older history remains accessible');
+      await view('Upcoming');await title('Weekly review — next occurrence').waitFor();
+      await list.getByLabel('Originating application',{exact:true}).selectOption('wf');
+      await list.getByLabel('Category',{exact:true}).selectOption('daily');
+      await list.getByLabel('Search reminders',{exact:true}).fill('next occurrence');
+      await page.waitForFunction(()=>fixtureReads.some(r=>r.fields.includes('occurrence_id')&&r.filters.some(f=>f[0]==='ilike'&&f[2]==='%next occurrence%')));
+      await title('Weekly review — next occurrence').waitFor();
+      assert.equal(await list.getByRole('article').count(),1,'active filters retain the recurring next occurrence');
+      await list.getByLabel('Search reminders',{exact:true}).fill('next*');
+      await list.getByText('No reminders match these filters.',{exact:true}).waitFor();
+      assert(await page.evaluate(()=>fixtureReads.some(r=>r.isList&&r.filters.some(f=>f[0]==='filter'&&f[1]==='display_title'&&f[2]==='imatch'&&f[3]==='next\\*'))),
+        'an asterisk in the title search stays literal');
+      await list.getByLabel('Search reminders',{exact:true}).fill('next occurrence');
+      await title('Weekly review — next occurrence').waitFor();
+      assert.equal(await list.getByLabel('From date',{exact:true}).isDisabled(),false);
+      assert(await page.locator('body').evaluate(e=>e.scrollWidth<=innerWidth+2),'the reminder list fits '+width);
+      const beforeSettings=await page.evaluate(()=>fixtureReads.length);
+      await overview.getByRole('button',{name:'Reminder settings',exact:true}).click();
+      await page.getByRole('heading',{name:'Reminder settings',exact:true}).waitFor();
+      await page.getByText('No device is switched on yet.',{exact:true}).waitFor();
+      assert.equal(await page.getByLabel('Default snooze (minutes)',{exact:true}).inputValue(),'45');
+      const settingsReads=await page.evaluate(start=>fixtureReads.slice(start),beforeSettings);
+      assert.deepEqual(settingsReads.map(r=>r.table).sort(),['akatsuki_push_subscriptions','akatsuki_reminder_settings']);
+      assert(settingsReads.every(r=>r.filters.some(f=>f[0]==='eq'&&f[1]==='user_id'&&f[2]==='owner-a')),'settings reads are explicitly owner scoped');
+      assert.equal(await page.evaluate(()=>fixturePermissionRequests),0,'opening settings never requests push permission');
+      await page.getByRole('button',{name:'Close',exact:true}).click();
+      await title('Weekly review — next occurrence').waitFor();
+      assert.deepEqual(await page.evaluate(()=>fixtureWrites),[],'browsing, filtering and opening settings never write');
+      assert.deepEqual(transports,[],'no hosted REST/Auth request escaped the fixture');
+      assert.deepEqual(errors,[]);
+      await context.close();
+    }
+  }finally{await browser.close();}
+});
+
+test('UX2 slow, offline and retired-account list reads keep navigation responsive without stale rows or writes', {timeout:60000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    const {context,page,list,choose,view,title,errors,transports}=await fixturePage(browser);
+    const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+    await overview.getByRole('button',{name:'Manage reminders',exact:true}).click();
+    await title('Weekly review — next occurrence').waitFor();
+    await page.evaluate(()=>fixtureHold=true);
+    await view('Due');
+    await page.waitForFunction(()=>fixtureReads.some(r=>r.isList&&!r.settled&&r.filters.some(f=>f[1]==='status'&&f[2]==='pending')));
+    for(const [section,heading] of [['Channel','Before the day locks'],['Board','The board'],['Standing','Standing'],
+      ['Hub','The hub'],['Contracts','Contracts'],['Reminders','Reminders']]){
+      await choose(section);await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+    }
+    await view('Snoozed');
+    await page.waitForFunction(()=>fixtureReads.some(r=>r.isList&&!r.settled&&r.filters.some(f=>f[1]==='status'&&f[2]==='snoozed')));
+    assert(await page.evaluate(()=>fixtureReads.some(r=>r.isList&&r.aborted&&r.filters.some(f=>f[1]==='status'&&f[2]==='pending'))),
+      'leaving or replacing a pending view retires its read');
+    await page.evaluate(()=>fixtureRelease());
+    await title('Snoozed inbox').waitFor();
+    assert.equal(await title('Due receipt').count(),0);
+    await context.setOffline(true);
+    await list.getByText(/Sign in and connect|offline|connect to refresh/i).waitFor();
+    assert.equal(await title('Snoozed inbox').count(),0,'offline mode does not present an unverified snapshot');
+    await choose('Today');await page.getByRole('heading',{name:'Today',exact:true}).waitFor();
+    await choose('Reminders');await page.getByRole('heading',{name:'Reminders',exact:true}).waitFor();
+    await page.evaluate(()=>fixtureFail=true);
+    await context.setOffline(false);
+    await list.getByText(/Reminder list unavailable/).waitFor();
+    await page.evaluate(()=>fixtureFail=false);
+    await overview.getByRole('button',{name:'Refresh',exact:true}).click();
+    await title('Snoozed inbox').waitFor();
+    await view('Upcoming');await title('Weekly review — next occurrence').waitFor();
+    await page.evaluate(()=>{fixtureHold=true;fixtureIgnoreAbort=true;});
+    await overview.getByRole('button',{name:'Refresh',exact:true}).click();
+    await page.waitForFunction(()=>fixtureReads.some(r=>r.isList&&r.owner==='owner-a'&&!r.settled));
+    await page.evaluate(()=>fixtureSwitch('owner-b'));
+    await page.waitForFunction(()=>fixtureReads.some(r=>r.isList&&r.owner==='owner-b'&&!r.settled));
+    assert.equal(await title('Weekly review — next occurrence').count(),0,'old account rows disappear immediately');
+    await page.evaluate(()=>fixtureRelease('owner-a'));
+    assert.equal(await title('Weekly review — next occurrence').count(),0,'late responses cannot restore retired-account rows');
+    await page.evaluate(()=>fixtureRelease());
+    await title('Other account — next occurrence').waitFor();
+    assert.equal(await title('Weekly review — next occurrence').count(),0);
+    await page.evaluate(()=>fixtureSwitch(null));
+    await page.locator('[data-screen-label="Login"]').waitFor();
+    assert.equal(await title('Other account — next occurrence').count(),0,'sign-out clears account-owned reminders');
+    assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+    assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
+    await context.close();
+  }finally{await browser.close();}
+});
