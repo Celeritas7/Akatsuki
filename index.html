@@ -1557,7 +1557,7 @@ class Component extends DCLogic {
         this._accountQueued=setTimeout(()=>{
           if(!this.accountCurrent(ticket))return;
           if(window.AkatsukiBroadcast) {
-            this.broadcastH=window.AkatsukiBroadcast(this.sb,'akatsuki',{owner, isCurrent:()=>this.accountCurrent(ticket)});
+            this.broadcastH=window.AkatsukiBroadcast(this.sb,'akatsuki',{owner,isCurrent:()=>this.accountCurrent(ticket),onChanged:()=>{this.remindersChanged(ticket);}});
             this.broadcastH.start();
           }
           this.nameRecovery(ticket);
@@ -1648,10 +1648,17 @@ class Component extends DCLogic {
   _todayRequest = 0;
   _todayOwner = null;
   _todayStopped = false;
+  _todayFlight = null;
+  stopTodayRead() {
+    const flight=this._todayFlight;
+    this._todayFlight=null;
+    if(flight)flight.cancel();
+  }
   resetToday(session) {
     const owner = session?.user?.id || null;
     if (owner !== this._todayOwner) {
       this._todayOwner = owner; ++this._todayRequest;
+      this.stopTodayRead();
       clearTimeout(this._todayQueued);
       if (this.bcPanel) { this.bcPanel.unmount(); this.bcPanel = null; }
       this.setState({ today:null, todayStatus:'idle', todayMessage:'' });
@@ -1661,25 +1668,53 @@ class Component extends DCLogic {
       this._todayQueued=setTimeout(()=>this.loadToday(),0);
     }
   }
-  async loadToday() {
+  loadToday() {
     if(this._todayStopped || !['today','reminders'].includes(this.state.view)) return;
     const owner=this.state.session?.user?.id;
-    const request=++this._todayRequest;
     if(!owner || !this.sb || !window.AkatsukiToday || navigator.onLine===false) {
+      ++this._todayRequest;this.stopTodayRead();
       this.setState({today:null,todayStatus:'unavailable',todayMessage:'Reminder data unavailable. Sign in and connect to refresh.'});return;
     }
-    this.setState({today:null,todayStatus:'loading',todayMessage:''});
-    const current=()=>!this._todayStopped && request===this._todayRequest && this.state.session?.user?.id===owner && this._todayOwner===owner;
-    try {
-      const today=await window.AkatsukiToday.load(this.sb,owner);
-      if(current()) this.setState({today,todayStatus:'ready',todayMessage:''});
-    } catch(e) {
-      if(current()) this.setState({today:null,todayStatus:'unavailable',todayMessage:e.message||'Reminder data unavailable.'});
-    }
+    // Section switches, focus and timer events share one owner-scoped read.
+    // A token refresh keeps it; resetToday retires it even for A -> B -> A.
+    if(this._todayFlight?.owner===owner)return this._todayFlight.promise;
+    const snapshot=window.AkatsukiToday.visible(this.state.today,owner);
+    const request=++this._todayRequest;
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    const flight={owner,promise:null};this._todayFlight=flight;
+    const current=()=>!this._todayStopped && this._todayFlight===flight && request===this._todayRequest &&
+      this.state.session?.user?.id===owner && this._todayOwner===owner;
+    let rejectWait;
+    const stopped=new Promise((_resolve,reject)=>{rejectWait=reject;});
+    flight.cancel=()=>{controller?.abort();rejectWait(Error('Reminder read cancelled.'));};
+    // Also settle the UI when a transport fails to honor cancellation.
+    const deadline=setTimeout(()=>{
+      controller?.abort();rejectWait(Error('Reminder refresh timed out. Refresh to try again.'));
+    },15000);
+    this.setState({today:snapshot,todayStatus:'loading',todayMessage:''});
+    flight.promise=(async()=>{
+      try {
+        const today=await Promise.race([window.AkatsukiToday.load(this.sb,owner,new Date(),{signal:controller?.signal}),stopped]);
+        if(current())this.setState({today,todayStatus:'ready',todayMessage:''});
+      } catch(e) {
+        if(current())this.setState({today:null,todayStatus:'unavailable',todayMessage:e.message||'Reminder data unavailable.'});
+      } finally {
+        clearTimeout(deadline);
+        if(this._todayFlight===flight)this._todayFlight=null;
+      }
+    })();
+    return flight.promise;
+  }
+  remindersChanged(ticket) {
+    if(!this.accountCurrent(ticket))return;
+    // Editors and due-reminder actions may finish after a summary read began.
+    // Never publish that pre-action snapshot as the confirmed saved state.
+    ++this._todayRequest;this.stopTodayRead();
+    this.setState({today:null,todayStatus:'idle',todayMessage:''});this.loadToday();
   }
   ensureReminderPanel() {
     const ticket=this.accountTicket();if(!ticket||!this.sb||!window.AkatsukiBroadcastPanel)return null;
-    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{if(this.accountCurrent(ticket))this.loadToday();}}).mount();
+    if(!this.bcPanel)this.bcPanel=window.AkatsukiBroadcastPanel(this.sb,{bottom:84,app:'akatsuki',isCurrent:()=>this.accountCurrent(ticket),onClosed:()=>{this.remindersChanged(ticket);}}).mount();
     return this.bcPanel;
   }
   showReminderPanel(newTask=false) {
@@ -1687,6 +1722,7 @@ class Component extends DCLogic {
     if(panel) newTask ? panel.openNew() : panel.open();
   }
   selectView(view) {
+    if(!['today','reminders','channel','board','standing','hub','contracts'].includes(view)||view===this.state.view)return;
     if(this.state.view==='contracts'&&!this.registryMayNavigate())return;
     const next={view,compose:false};
     if(this.state.view==='hub'&&view!=='hub') {
@@ -2420,7 +2456,7 @@ class Component extends DCLogic {
       });
       this.setState({loc:'on',locErr:''});
       clearInterval(this._lv);this._lv=setInterval(()=>{if(current())this.loadVisits();},60000);
-      clearInterval(this._lt);this._lt=setInterval(()=>{if(current())this.forceUpdate();},10000);
+      clearInterval(this._lt);this._lt=setInterval(()=>{if(current()&&this.state.view==='hub'&&document.visibilityState!=='hidden')this.forceUpdate();},10000);
     }catch(e){if(current())this.setState({loc:'off',locErr:'Location startup unavailable.'});}
   }
   locStop(user) {
@@ -2628,12 +2664,18 @@ class Component extends DCLogic {
     this.onKey = (e) => { if (e.key === 'Escape') this.setState({ settingsOpen: false }); };
     window.addEventListener('resize', this.onResize); document.addEventListener('keydown', this.onKey);
     this._todayStopped=false;
-    this.onTodayRefresh=()=>this.loadToday();
+    this.onTodayRefresh=()=>{
+      if(navigator.onLine===false){
+        ++this._todayRequest;this.stopTodayRead();
+        this.setState({today:null,todayStatus:'unavailable',todayMessage:'Reminder data unavailable. Sign in and connect to refresh.'});
+      }else if(document.visibilityState!=='hidden')this.loadToday();
+    };
     window.addEventListener('focus',this.onTodayRefresh);
     window.addEventListener('online',this.onTodayRefresh);
     window.addEventListener('offline',this.onTodayRefresh);
+    document.addEventListener('visibilitychange',this.onTodayRefresh);
     this._todayTimer=setInterval(this.onTodayRefresh,60000);
-    this._contractHealthTimer=setInterval(()=>{if(!this._contractsStopped&&this.state.view==='contracts'&&this.state.contractsTab==='health'&&!this.registryEditor())this.forceUpdate();},60000);
+    this._contractHealthTimer=setInterval(()=>{if(!this._contractsStopped&&document.visibilityState!=='hidden'&&this.state.view==='contracts'&&this.state.contractsTab==='health'&&!this.registryEditor())this.forceUpdate();},60000);
     this._contractsStopped=false;
     this.onRegistryConnectivity=()=>this.registryConnectivityChanged();
     window.addEventListener('online',this.onRegistryConnectivity);
@@ -2650,10 +2692,11 @@ class Component extends DCLogic {
     if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
     if(this.locH){this.locH.stop({flush:false});this.locH=null;}
     ++this._locRequest;clearInterval(this._lv);clearInterval(this._lt);
-    this._todayStopped=true; ++this._todayRequest; clearTimeout(this._todayQueued);clearInterval(this._todayTimer);clearInterval(this._contractHealthTimer);
+    this._todayStopped=true; ++this._todayRequest; this.stopTodayRead();clearTimeout(this._todayQueued);clearInterval(this._todayTimer);clearInterval(this._contractHealthTimer);
     this._contractsStopped=true; ++this._contractsRequest; ++this._versionsRequest; this.invalidateRegistration(); this.invalidateManagement(); this.invalidateAccess(); this.invalidateDependencies(); this.invalidateHealth(); this.invalidateActivity(); this.resetRegistryCoordination(); clearTimeout(this._contractsQueued);
     for(const event of ['online','offline']) window.removeEventListener(event,this.onRegistryConnectivity);
     for(const event of ['focus','online','offline']) window.removeEventListener(event,this.onTodayRefresh);
+    document.removeEventListener('visibilitychange',this.onTodayRefresh);
     if(this.bcPanel){this.bcPanel.unmount();this.bcPanel=null;}
   }
   componentDidUpdate(prev) { if (prev.viewAs !== this.props.viewAs) this.setState({ viewAs: this.props.viewAs || 'attacker' }); }
@@ -2883,7 +2926,7 @@ class Component extends DCLogic {
     const isHub = S.view === 'hub', isContracts = S.view === 'contracts';
     const isToday=S.view==='today', isReminders=S.view==='reminders', isDaily=['channel','board','standing'].includes(S.view);
     const todaySnapshot=window.AkatsukiToday?.visible(S.today,S.session?.user?.id);
-    const todayReady=!!todaySnapshot && S.todayStatus==='ready' && navigator.onLine!==false;
+    const todayReady=!!todaySnapshot && ['ready','loading'].includes(S.todayStatus) && navigator.onLine!==false;
     const current=(on)=>on?'page':'false';
     const registryView=window.AkatsukiContractsView;
     const registryReady=!!registryView && !!S.session?.user?.id && S.contractsDataOwner===S.session.user.id &&
@@ -2957,7 +3000,7 @@ class Component extends DCLogic {
     const reg = S.reg || this.REG0;
     const MONO = 'ui-monospace, Menlo, monospace';
     const patOf = (p) => { const [label, col] = this.PAT[p] || ['Unknown', '#8888aa']; return { patLabel: label, patColor: col, patBg: `color-mix(in oklch, ${col} 14%, transparent)`, patBorder: `color-mix(in oklch, ${col} 40%, transparent)` }; };
-    const hubApps = apps.map(a => {
+    const hubApps = (isHub?apps:[]).map(a => {
       const j = this.judge(a);
       return { id: a.id, name: a.name, ...patOf(a.pattern), checks: j.checks,
         verdict: j.verdict, verdictBg: `linear-gradient(135deg, ${j.color}, color-mix(in oklch, ${j.color} 80%, black))`, verdictGlow: `color-mix(in oklch, ${j.color} 40%, transparent)`,
@@ -2982,7 +3025,7 @@ class Component extends DCLogic {
     });
     const STATE = { live: ['Live', '#22c55e', 'none'], half: ['Half-wired', '#f59e0b', 'none'], defect: ['Live · defect', this.LIVE, 'aka-dot 1.4s ease-out infinite'], proposed: ['Proposed', '#8888aa', 'none'] };
     const nameOf=(id)=>(apps.find(a=>a.id===id)||(liveData?liveData.sources:demo?this.HUB_SOURCES:[]).find(s=>s.id===id)||this.SQUADS.find(s=>s.name.toLowerCase()===id)||{name:id}).name;
-    const linkRows=liveData?liveData.links:demo?this.HUB_LINKS:[];
+    const linkRows=isHub?(liveData?liveData.links:demo?this.HUB_LINKS:[]):[];
     const hubLinks = linkRows.map(l => {
       const [stateLabel, stateColor, stateAnim] = STATE[l.state] || STATE.proposed;
       const [accessColor, accessHint] = this.ACCESS[l.access || 'stream'] || this.ACCESS.stream;
@@ -2998,8 +3041,8 @@ class Component extends DCLogic {
       { name: 'Palette', count: '7 colours', font: 'inherit', items: ['#c0392b', '#e67e22', '#2980b9', '#27ae60', '#8e44ad', '#16a085', '#7f8c8d'].map(v => chip(v, { swatch: v, color: 'var(--text-secondary)' })), flag: null }
     ];
     // API sources — one fetch and one credential, many consumers
-    const srcRows=liveData?liveData.sources:demo?this.HUB_SOURCES:[];
-    const credRows=liveData?liveData.creds:demo?this.HUB_CREDS:[];
+    const srcRows=isHub?(liveData?liveData.sources:demo?this.HUB_SOURCES:[]):[];
+    const credRows=isHub?(liveData?liveData.creds:demo?this.HUB_CREDS:[]):[];
     const hubSources = srcRows.map(s => {
       const j = this.judge({ ...s, role: 'api', pattern: 'stream', address: 'source-defined', payloadMap: s.emits, reach: 'server-side adapter · no client path', clockTrust: 'none', owners: true, ownedPaths: 'read-only' });
       return { id: s.id, name: s.name, kind: s.kind, endpoint: s.endpoint, emits: s.emits, fetchPolicy: s.fetchPolicy, quota: s.quota, cached: s.cached,
@@ -3032,7 +3075,7 @@ class Component extends DCLogic {
     const CODE = { AK401: ['shrink', 'high'], AK402: ['stuck pending', 'medium'], AK403: ['backup stale', 'high'], AK404: ['app reported', 'high'], AK405: ['unchecked', 'low'], AK409: ['reviewed', 'medium'] };
     const ago = (t) => { const d = Math.floor((Date.now() - new Date(t)) / 864e5); return d <= 0 ? 'today' : d === 1 ? '1 day' : d + ' days'; };
     const seen = new Set();
-    const hubHealth = (account?(S.health||[]):[]).filter(v => { const k = v.code + '|' + v.actor + '|' + v.path; if (seen.has(k)) return false; seen.add(k); return true; }).map(v => {
+    const hubHealth = (isHub&&account?(S.health||[]):[]).filter(v => { const k = v.code + '|' + v.actor + '|' + v.path; if (seen.has(k)) return false; seen.add(k); return true; }).map(v => {
       const a = v.after_val || {}, b = v.before_val || {};
       const [codeName, defSev] = CODE[v.code] || [v.code, 'medium'];
       const sev = (v.code === 'AK409' ? (v.addr && v.addr.severity) : defSev) || 'medium';
@@ -3053,7 +3096,7 @@ class Component extends DCLogic {
     const hereRows=account?(S.whereNow||[]):[];
     const myNow=hereRows.find(w=>this.locH&&w.device===this.locH.device)||hereRows[0];
     const today = new Date().toDateString();
-    const locVisits = (account?(S.visits||[]):[]).map(v => {
+    const locVisits = (isHub&&account?(S.visits||[]):[]).map(v => {
       const m = Math.max(1, Math.round(((v.until ? Date.parse(v.until) : Date.now()) - Date.parse(v.since)) / 60000));
       const day = new Date(v.since).toDateString() === today ? '' : new Date(v.since).toLocaleDateString([], { weekday: 'short', day: 'numeric' }) + ' ';
       return { place: placeOf(v), dur: (v.until ? '' : 'now · ') + (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0')),
@@ -3091,7 +3134,7 @@ class Component extends DCLogic {
       nameOpen: !!S.nameOpen, nameBusy: !!S.nameBusy, nameDisabled,
       nameTitle: !myNow ? '' : myNow.place_id ? 'Change this spot (now '+placeOf(myNow)+')' : 'Name this spot',
       nameSub: !myNow ? '' : 'here since '+hm(myNow.since)+' · '+(String(myNow.device).startsWith('ot:')?'phone (OwnTracks)':this.locH&&myNow.device===this.locH.device?'this device':'another device'),
-      namePlaces: (account?(S.places||[]):[]).map(p => ({ label: p.label, cls: p.class+(p.retired_at?' · retired':''), pick: () => this.placeHere(p.id,false,account,myNow,p),
+      namePlaces: (isHub&&account?(S.places||[]):[]).map(p => ({ label: p.label, cls: p.class+(p.retired_at?' · retired':''), pick: () => this.placeHere(p.id,false,account,myNow,p),
         border: myNow && p.id === myNow.place_id ? '#f97316' : 'var(--border-color)' })),
       nameClasses: (account?(S.placeClasses||[]):[]).map(v => ({ v })),
       nameLabel: S.nameLabel || '', nameClass: S.nameClass || 'home',
@@ -3138,7 +3181,7 @@ class Component extends DCLogic {
       reminderDisabled:!S.session||!window.AkatsukiBroadcastPanel,
       openReminders:()=>this.showReminderPanel(),newReminder:()=>this.showReminderPanel(true),refreshToday:()=>this.loadToday(),
       todayReady,todayGroups:todayReady?todaySnapshot.groups:[],todayCompleted:todayReady?todaySnapshot.completed:'—',
-      todayStatus:todayReady?'Shared reminders · refreshed '+new Date(todaySnapshot.updated).toLocaleTimeString() :
+      todayStatus:todayReady?(S.todayStatus==='loading'?'Refreshing reminders… Showing last verified results from ':'Shared reminders · refreshed ')+new Date(todaySnapshot.updated).toLocaleTimeString() :
         !S.session?'Sign in to view your reminders.':S.todayStatus==='loading'?'Loading reminders…':S.todayMessage||'Reminder data unavailable. Refresh to try again.',
       reloadContracts:()=>this.loadContracts(),contractsReady:registryReady,
       registryEditorLocked,registrySubmitBlocked:registryPending||!!this._registryReconcile||navigator.onLine===false,

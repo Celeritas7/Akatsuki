@@ -97,10 +97,10 @@ test('alarm stop invalidates delayed feed, stale buttons and action acknowledgem
   const {Window}=await import('happy-dom');const window=new Window({url:'https://fixture.test'}),doc=window.document;
   try {
     window.eval(fs.readFileSync('js/akatsuki-broadcast.js','utf8'));
-    const pending=[],calls=[];let active=true;
+    const pending=[],calls=[],changes=[];let active=true;
     const sb={rpc(name,args){calls.push({name,args});if(name==='akatsuki_broadcast_feed'||name==='akatsuki_broadcast_done'){const d=deferred();pending.push({name,...d});return d.promise;}return Promise.resolve({error:null});}};
     const due=new Date(Date.now()-1000).toISOString(),row=(user_id,title)=>({id:user_id,user_id,title,due_at:due,show_at:due,category:'general',state:'scheduled'});
-    const h=window.AkatsukiBroadcast(sb,'akatsuki',{owner:'a',isCurrent:()=>active});
+    const h=window.AkatsukiBroadcast(sb,'akatsuki',{owner:'a',isCurrent:()=>active,onChanged:()=>changes.push('confirmed')});
     const host=()=>doc.querySelector('[data-akatsuki-broadcast]');
     const done=()=>[...host().shadowRoot.querySelectorAll('button')].find(x=>x.textContent==='Done');
     h.start(3600000);h.stop();pending[0].resolve({data:[row('a','Old pending')]});await settle();assert(!host());assert.equal(h.due().length,0);
@@ -110,7 +110,55 @@ test('alarm stop invalidates delayed feed, stale buttons and action acknowledgem
     // A fresh equal feed may leave the original rendered controls in place.
     same.click();assert.equal(pending[3].name,'akatsuki_broadcast_done');
     const oldButton=same;h.stop();assert(!host());h.start(3600000);pending[4].resolve({data:[row('a','New alarm')]});await settle();
-    pending[3].resolve({error:null});await settle();assert(host().shadowRoot.textContent.includes('New alarm'));
-    const n=calls.length;oldButton.click();assert.equal(calls.length,n);active=false;h.stop();assert(!host());
+    pending[3].resolve({error:null});await settle();assert(host().shadowRoot.textContent.includes('New alarm'));assert.equal(changes.length,0);
+    const n=calls.length;oldButton.click();assert.equal(calls.length,n);
+    done().click();assert.equal(pending[5].name,'akatsuki_broadcast_done');
+    active=false;pending[5].resolve({error:null});await settle();assert.equal(changes.length,0);
+    h.stop();assert(!host());
   }finally{await window.happyDOM.abort();}
+});
+test('confirmed alarm actions notify once after removal; failed writes and throwing observers cannot become duplicate saves',async()=>{
+  const {Window}=await import('happy-dom');const window=new Window({url:'https://fixture.test'}),doc=window.document;
+  let h;
+  try {
+    const warnings=[];window.console.warn=(...args)=>warnings.push(args);
+    window.eval(fs.readFileSync('js/akatsuki-broadcast.js','utf8'));
+    const due=new Date(Date.now()-1000).toISOString();
+    let rows=['Done reminder','Snooze reminder'].map((title,i)=>({id:String(i),user_id:'a',title,due_at:due,show_at:due,category:'general',state:'scheduled'}));
+    let fail=false,gate=null,throwObserver=true;const calls=[],changes=[];
+    const host=()=>doc.querySelector('[data-akatsuki-broadcast]');
+    const task=title=>[...host().shadowRoot.querySelectorAll('section.task')].find(n=>n.querySelector('h2').textContent===title);
+    const button=(target,label)=>[...target.querySelectorAll('button')].find(n=>n.textContent===label);
+    const writes=()=>calls.filter(c=>['akatsuki_broadcast_done','akatsuki_broadcast_snooze_default'].includes(c.name));
+    const sb={async rpc(name,args){
+      calls.push({name,args});
+      if(name==='akatsuki_broadcast_feed')return {data:rows.slice(),error:null};
+      if(name==='akatsuki_broadcast_shown')return {error:null};
+      assert(['akatsuki_broadcast_done','akatsuki_broadcast_snooze_default'].includes(name));
+      if(fail)return {error:{message:'Fixture write failed'}};
+      if(gate)await gate.promise;
+      rows=rows.filter(r=>r.id!==args.p_id);
+      return {error:null};
+    }};
+    h=window.AkatsukiBroadcast(sb,'akatsuki',{owner:'a',onChanged:()=>{
+      changes.push({due:h.due().map(r=>r.title),display:host()?.shadowRoot.textContent||'',lastCall:calls.at(-1).name});
+      if(throwObserver)throw Error('Fixture observer failed');
+    }});
+    h.start(3600000);await settle();assert.equal(changes.length,0);
+    const doneTask=task('Done reminder'),done=button(doneTask,'Done'),error=doneTask.querySelector('[role=status]');
+    fail=true;done.click();await settle();
+    assert.equal(changes.length,0);assert.equal(writes().length,1);assert.match(error.textContent,/Fixture write failed/);assert.equal(done.disabled,false);
+    fail=false;gate=deferred();done.click();done.click();await settle();
+    assert.equal(writes().length,2);assert.equal(changes.length,0);assert.equal(done.disabled,true);
+    gate.resolve();await settle();gate=null;
+    assert.equal(changes.length,1);assert.deepEqual(changes[0].due,['Snooze reminder']);
+    assert(!changes[0].display.includes('Done reminder'));assert.equal(changes[0].lastCall,'akatsuki_broadcast_feed');
+    assert.equal(error.textContent,'');assert.equal(done.disabled,true);assert.equal(done.isConnected,false);
+    assert(!host().shadowRoot.textContent.includes('Could not save'));assert.equal(warnings.length,1);
+    const afterDone=writes().length;done.click();await settle();assert.equal(writes().length,afterDone);assert.equal(changes.length,1);
+    throwObserver=false;const snooze=button(task('Snooze reminder'),'Snooze');snooze.click();await settle();
+    assert.equal(changes.length,2);assert.equal(changes[1].due.length,0);assert.equal(changes[1].display,'');assert(!host());
+    assert.equal(writes().at(-1).args.p_expected_show_at,due);
+    const afterSnooze=writes().length;snooze.click();await settle();assert.equal(writes().length,afterSnooze);assert.equal(changes.length,2);
+  }finally{h?.stop();await window.happyDOM.abort();}
 });

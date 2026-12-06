@@ -42,15 +42,17 @@
     });
     return {groups:result,completed,updated:new Date(now).toISOString()};
   }
-  async function load(client,owner,now=new Date()) {
+  async function load(client,owner,now=new Date(),{signal}={}) {
     if(!client || !owner) throw Error('Sign in to view reminders.');
     const [start,end]=dayBounds(now);
-    const [active,done]=await Promise.all([
+    const queries=[
       client.from('akatsuki_task_status').select('id,user_id,display_title,source_app,status,next_show_at',{count:'exact'})
         .eq('user_id',owner).in('status',states).order('id').limit(500),
       client.from('akatsuki_broadcasts').select('id',{count:'exact',head:true})
         .eq('user_id',owner).eq('state','done').gte('done_at',start).lt('done_at',end)
-    ]);
+    ];
+    const [active,done]=await Promise.all(queries.map(query=>
+      signal&&typeof query.abortSignal==='function'?query.abortSignal(signal):query));
     if(active.error || done.error) throw Error('Reminder data unavailable. Refresh to try again.');
     if(!Array.isArray(active.data) || !Number.isInteger(active.count) || active.count!==active.data.length || active.data.length>500 ||
       !Number.isInteger(done.count) || done.count<0) throw Error('Complete reminder summary unavailable. Open Reminders to see your tasks.');
