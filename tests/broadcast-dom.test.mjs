@@ -88,7 +88,14 @@ await panel.openTask({sourceTaskId:'product:soap',title:'Check soap',category:'s
 fail=true;await panel.openTask({sourceTaskId:'bad',title:'Offline'});await settle();assert(panelRoot.textContent.includes('test failure'));assert(!button(panelRoot,'Add task'));fail=false;panel.close();
 // Weekly Focus compact source editor: shortcuts, exact scoped save, failure/retry and confirmation.
 panel.unmount();sourceStatus=null;rows=[];let savedCount=0;
-const wf=window.AkatsukiBroadcastPanel(sb,{app:'wf',hideLauncher:true,onSaved:()=>savedCount++}).mount();
+// A mirror or an older Weekly Focus build uses the same source app and must
+// retain the original integration contract until its host opts in.
+const legacyWF=window.AkatsukiBroadcastPanel(sb,{app:'wf',hideLauncher:true}).mount();
+await legacyWF.openTask({sourceTaskId:'["board","entry","legacy"]',title:'Legacy WF source',type:'do'});await settle();
+const legacyRoot=document.querySelector('[data-akatsuki-broadcast-panel]').shadowRoot;
+assert(button(legacyRoot,'Add task'));assert(!button(legacyRoot,'Save reminder'));assert(legacyRoot.textContent.includes('From wf · Not scheduled'));
+button(legacyRoot,'Add task').click();await settle();assert(!legacyRoot.querySelector('.sheet'));legacyWF.unmount();
+const wf=window.AkatsukiBroadcastPanel(sb,{app:'wf',hideLauncher:true,compactReminderEditor:true,onSaved:()=>savedCount++}).mount();
 await wf.openTask({sourceTaskId:'["board","entry","check"]',title:'Weekly focus test',type:'do'});await settle();
 assert(panelRoot!==document.querySelector('[data-akatsuki-broadcast-panel]').shadowRoot);
 const wr=document.querySelector('[data-akatsuki-broadcast-panel]').shadowRoot;

@@ -141,7 +141,10 @@
       const back = el('button', 'small', editor ? '← Back to folder' : '← All folders');
       back.onclick = () => navigate(editor ? folderId : null);
       if (folderId && !sourceTask) box.appendChild(back);
-      const compact = !!(editor && sourceTask && app === 'wf');
+      // Roadmap mirrors also use source_app=wf. Only an explicitly updated host
+      // opts into the new editor contract; historical and mirror callers retain
+      // their existing labels and close-on-success behavior.
+      const compact = !!(editor && sourceTask && app === 'wf' && opts.compactReminderEditor === true);
       const head = el('div', 'head'); head.append(el('h2', null, compact ? (editor.id ? 'Edit reminder' : 'Set reminder') : editor ? (editor.id ? 'Edit ' : 'Add ') + (editor.kind !== 'task' ? 'rule' : 'task') : (CATEGORIES[folderId] || '📣 Broadcasts')));
       const x = el('button', 'small x', 'Close'); x.onclick = close; head.appendChild(x); box.appendChild(head);
       if(!compact) box.appendChild(el('div', 'muted', 'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
