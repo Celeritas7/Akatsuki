@@ -11,6 +11,7 @@ function installClient(){
   let owner='owner-a';const listeners=new Set(),pending=new Set();
   window.fixtureReads=[];window.fixtureWrites=[];window.fixturePermissionRequests=0;
   window.fixtureHold=false;window.fixtureFail=false;window.fixtureIgnoreAbort=false;
+  window.fixtureHoldScheduleHistory=false;
   if(window.Notification)Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>{
     fixturePermissionRequests++;return 'denied';
   }});
@@ -108,7 +109,9 @@ function installClient(){
       };
       if(signal?.aborted){abort();if(!fixtureIgnoreAbort)return;}
       signal?.addEventListener('abort',abort,{once:true});
-      if(isList&&fixtureHold)pending.add(p);else p.finish();
+      const scheduleHistory=table==='akatsuki_broadcasts'&&filters.some(([method,key,values])=>
+        method==='in'&&key==='state'&&Array.isArray(values)&&values.includes('cancelled'));
+      if((isList&&fixtureHold)||(scheduleHistory&&fixtureHoldScheduleHistory))pending.add(p);else p.finish();
     });
     const q={select(selected,opts){fields=selected;options=opts||{};return q;},
       order(key,opts={}){orders.push([key,opts]);return q;},limit(n){limit=n;return q;},
@@ -359,6 +362,51 @@ test('UX3 active row actions open the exact saved reminder and completed history
       assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
       assert.deepEqual(transports,[]);
       assert.deepEqual(errors,[]);
+      await context.close();
+    }
+  }finally{await browser.close();}
+});
+
+
+// Batch 6D: the legacy schedule directory had content-dependent sheet height.
+// Hold the actual archive read, then release it while the panel is visible.
+test('B6D schedule directory keeps its geometry and close control while history loads and scrolls',{timeout:60000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    for(const width of [390,1200]){
+      const {context,page,errors,transports}=await fixturePage(browser,width);
+      const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+      await page.evaluate(()=>fixtureHoldScheduleHistory=true);
+      await overview.getByRole('button',{name:'Edit schedules',exact:true}).click();
+      const sheet=page.locator('[data-akatsuki-broadcast-panel] .workspace-schedules .box');
+      await sheet.getByRole('heading',{name:'Reminder schedules',exact:true}).waitFor();
+      await page.waitForFunction(()=>fixtureReads.some(r=>r.table==='akatsuki_broadcasts'&&!r.settled&&
+        r.filters.some(f=>f[0]==='in'&&f[1]==='state'&&f[2].includes('cancelled'))));
+      const before=await sheet.boundingBox();
+      assert(before&&before.height>300,'directory has its full scrollable height before archive loads');
+      await page.evaluate(()=>{fixtureHoldScheduleHistory=false;fixtureRelease();});
+      await sheet.getByText('No device is switched on yet.',{exact:true}).waitFor();
+      const after=await sheet.boundingBox();
+      assert(after&&Math.abs(after.y-before.y)<=2&&Math.abs(after.height-before.height)<=2,
+        'late archive/settings reads do not move or resize the sheet');
+      await sheet.locator('summary').filter({hasText:'Archive'}).click();
+      await sheet.getByText('Completed archive 30',{exact:true}).waitFor({state:'attached'});
+      assert(await sheet.evaluate(e=>e.scrollHeight>e.clientHeight),'expanded history scrolls internally');
+      await sheet.evaluate(e=>{e.scrollTop=e.scrollHeight;});
+      assert(await sheet.evaluate(e=>e.scrollTop>0),'bottom is reachable');
+      const close=sheet.getByRole('button',{name:'Close',exact:true});
+      const cr=await close.boundingBox(),br=await sheet.boundingBox();
+      assert(cr&&br&&cr.y>=br.y-1&&cr.y+cr.height<=br.y+br.height+1,'close remains in the visible panel');
+      await sheet.evaluate(e=>{e.scrollTop=0;});
+      assert(await sheet.evaluate(e=>e.scrollTop<=1),'top is reachable again');
+      await close.click();
+      assert.equal(await sheet.count(),0);
+      await overview.getByRole('button',{name:'New reminder (General)'}).click();
+      await page.getByRole('heading',{name:'Set reminder',exact:true}).waitFor();
+      assert.equal(await sheet.count(),0,'compact editor retains its previous layout');
+      await page.getByRole('button',{name:'Close',exact:true}).click();
+      assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+      assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
       await context.close();
     }
   }finally{await browser.close();}
