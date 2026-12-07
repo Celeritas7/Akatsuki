@@ -7,7 +7,6 @@ const SHELL = [
   './', './index.html', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-place-visit.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js', './js/akatsuki-today.js', './js/akatsuki-reminders.js', './js/akatsuki-contract-registry.js', './js/akatsuki-contracts-view.js',
   DS + '/styles.css', DS + '/_ds_bundle.js', DS + '/tokens/fonts.css', DS + '/tokens/colors.css', DS + '/tokens/typography.css', DS + '/tokens/spacing.css', DS + '/tokens/effects.css',
   './assets/favicon.png', './assets/apple-touch-icon.png', './assets/logo-moon-3a.png', './assets/icon-192.png', './assets/icon-512.png'
-
 ];
 const CACHED_ORIGINS = [self.location.origin, 'https://cdn.jsdelivr.net', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
 // B6D-F4: a cold launch is an online application, not a cached authenticated
@@ -28,7 +27,7 @@ async function fetchEntry(request) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    return await fetch(request, {signal:controller.signal});
+    return await fetch(request, {signal:controller.signal,cache:'no-store'});
   } catch (_) {
     return offlineLaunch();
   } finally {
@@ -72,6 +71,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (!CACHED_ORIGINS.includes(u.origin) || u.hostname.endsWith('.supabase.co')) return;
+  if (u.origin === scope.origin && !u.pathname.startsWith(scope.pathname)) return;
   // Keep existing network-first static asset behavior. Restrict cache reads to
   // this build, and return a real network error when a resource is absent.
   e.respondWith((async () => {
