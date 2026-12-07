@@ -23,6 +23,19 @@
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #efe8e0; }
     .box { width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; box-sizing: border-box; background: #0f0b10; border: 1px solid #2a2127;
       border-radius: 18px 18px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+    /* Batch 6D: the opt-in Akatsuki schedule directory must not move as async
+       folder, archive and settings reads append content. Other hosts and the
+       compact editor retain their existing sheet layout. */
+    .sheet.workspace-schedules { align-items:center; padding:12px; box-sizing:border-box; }
+    .workspace-schedules .box { height:min(760px, calc(100vh - 24px)); height:min(760px, calc(100dvh - 24px));
+      max-height:100%; min-height:0; overflow-y:auto; overscroll-behavior-y:contain; touch-action:pan-y;
+      scrollbar-gutter:stable; border-radius:18px; }
+    .workspace-schedules .box > * { flex-shrink:0; }
+    .workspace-schedules .head { position:sticky; top:0; z-index:3; background:#0f0b10; padding:4px 0; }
+    @media (max-width:767px) {
+      .sheet.workspace-schedules { align-items:flex-end; padding:0; }
+      .workspace-schedules .box { height:92vh; height:92dvh; max-height:100%; border-radius:18px 18px 0 0; }
+    }
     h2 { margin: 0; font-size: 18px; } h3 { margin: 8px 0 0; font-size: 13px; color: #bfb4aa; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
     .head { display: flex; align-items: center; gap: 8px; } .head .x { margin-left: auto; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #bfb4aa; }
@@ -327,7 +340,10 @@
     async function render() {
       if(!active()||!sheet)return;
       const version = ++renderVersion;
+      const scheduleDirectory=workspace&&!editor&&!settingsMode;
+      sheet.classList.toggle('workspace-schedules',scheduleDirectory);
       const box = sheet.querySelector('.box'); box.replaceChildren();box.removeAttribute('aria-busy');
+      if(scheduleDirectory)box.scrollTop=0;
       const current=()=>active()&&sheet&&version===renderVersion;
       const back = el('button', 'small', editor ? '← Back to folder' : '← All folders');
       back.onclick = () => navigate(editor ? folderId : null);
@@ -342,19 +358,22 @@
       if(!compact) box.appendChild(el('div', 'muted', workspace?'A reminder appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.':'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
 
       let sched=[];
+      const scheduleLoading=scheduleDirectory?el('div','muted','Loading schedules…'):null;
+      if(scheduleLoading){scheduleLoading.setAttribute('role','status');box.appendChild(scheduleLoading);}
       if(!(workspace&&editor)){
       const { data: list, error } = await supabase.from('akatsuki_broadcasts')
         .select('id,title,body,due_at,show_at,state,snoozes,done_at,done_by,push_note,category,repeat_days,timezone,task_id')
         .in('state', ['scheduled', 'paused']).order('show_at');
       if (!current()) return;
-      if (error) { box.appendChild(el('div', 'msg', error.message)); return; }
+      if (error) { scheduleLoading?.remove();box.appendChild(el('div', 'msg', error.message)); return; }
       sched = list || [];
       const conditionResult = await supabase.from('akatsuki_task_conditions').select('*');
       if (!current()) return;
-      if (conditionResult.error) { box.appendChild(el('div','msg',conditionResult.error.message)); return; }
+      if (conditionResult.error) { scheduleLoading?.remove();box.appendChild(el('div','msg',conditionResult.error.message)); return; }
       const conditions = conditionResult.data || [];
       for (const row of sched) row.conditions = conditions.find(c => c.task_id === row.task_id) || null;
       }
+      scheduleLoading?.remove();
       if (!folderId) {
         const folders = el('div', 'folders');
         for (const [value, label] of Object.entries(CATEGORIES)) {
