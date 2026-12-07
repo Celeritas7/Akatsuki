@@ -86,7 +86,7 @@
     if (['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
       return {status:'error',message:'Contract lifecycle access denied. Check your session and permissions.'};
     if (code==='23505') return {status:'error',reconcile:true,message:'This version already exists. No existing version was overwritten.'};
-    if (code==='40001') return {status:'error',reconcile:true,message:'The saved version changed. Cancel and refresh versions before retrying.'};
+    if ((code==='PT409'||code==='40001')) return {status:'error',reconcile:true,message:'The saved version changed. Cancel and refresh versions before retrying.'};
     if (code==='55000') return {status:'error',message:'Lifecycle transition rejected. Refresh and check the saved review and version state.'};
     if (['22023','22P02','22003','22P05'].includes(code)) return {status:'error',message:'Version or specification rejected. Use a valid JSON object with unique keys at every depth, supported numeric and Unicode values, and at most 32 KiB of input and saved text.'};
     if (code==='54000'||code==='AK_INCOMPLETE') return {status:'error',message:'Complete version directory unavailable (250-version limit per service).'};
@@ -136,7 +136,7 @@
     if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))
       return {status:'error',message:'Request access denied. Check your session and owned application/service/version.'};
     if(code==='23505')return {status:'error',reconcile:true,message:'This request ID or unresolved application/version request already exists. Refresh requests; no record was replaced.'};
-    if(code==='40001')return {status:'error',reconcile:true,message:'The saved request changed. Cancel and refresh requests before retrying.'};
+    if((code==='PT409'||code==='40001'))return {status:'error',reconcile:true,message:'The saved request changed. Cancel and refresh requests before retrying.'};
     if(code==='55000')return {status:'error',message:'Request transition rejected. Check the saved review and published, non-retired target. A deprecated target can still be rejected.'};
     if(code==='22023'||code==='22P02')return {status:'error',message:'Request metadata rejected. Check the selected version and scope labels. Purpose and review or decision notes must contain 1–1000 characters after trimming whitespace.'};
     if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete request or version directory unavailable (250-record limit).'};
@@ -193,7 +193,7 @@
     const code=String(error?.code||'');
     if(['PGRST202','PGRST204','PGRST205','42P01','42703','42883'].includes(code))return {status:'unavailable',message:'Dependency registry is not deployed in this database yet.'};
     if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))return {status:'error',message:'Dependency access denied for this account.'};
-    if(code==='23505'||code==='40001')return {status:'error',reconcile:true,message:'Dependency already exists or changed. Cancel and refresh before retrying.'};
+    if(code==='23505'||(code==='PT409'||code==='40001'))return {status:'error',reconcile:true,message:'Dependency already exists or changed. Cancel and refresh before retrying.'};
     if(['22023','22P02','23514'].includes(code))return {status:'error',message:'Dependency metadata rejected. Check version range, operations and authentication mode.'};
     if(code==='55000')return {status:'error',message:'A retired application or service cannot have an active dependency.'};
     if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete dependency directory unavailable (250-record limit).'};
@@ -370,7 +370,7 @@
     const code=String(error?.code||'');
     if(['PGRST202','PGRST204','PGRST205','42P01','42703','42883'].includes(code))return {status:'unavailable',message:'Integration health registry is not deployed in this database yet.'};
     if(['42501','28000','PGRST301','PGRST302','PGRST303'].includes(code))return {status:'error',message:'Health observation access denied for this account.'};
-    if(code==='40001'||code==='23505')return {status:'error',reconcile:true,message:'Saved observation changed. Cancel and refresh health before retrying.'};
+    if((code==='PT409'||code==='40001')||code==='23505')return {status:'error',reconcile:true,message:'Saved observation changed. Cancel and refresh health before retrying.'};
     if(['22023','22007','22008','22P02','23514'].includes(code))return {status:'error',message:'Observation rejected. Check result, UTC time, cursor age and error category. New observations must be later than the saved report and not in the future.'};
     if(code==='55000')return {status:'error',message:'Health report target is inactive, retired or not published/deprecated. Cancel and refresh.'};
     if(code==='54000'||code==='AK_INCOMPLETE')return {status:'error',message:'Complete health directory unavailable (250-record limit).'};
