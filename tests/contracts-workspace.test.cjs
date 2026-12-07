@@ -883,3 +883,18 @@ test('Review 3 closure: independent 250 by 250 verdict oracle, maximum-size evid
   assert.equal(parsedBytes,8192000);
   console.log('PASS Review 3 closure: 62,500 independently checked verdicts; 250 parses of 32 KiB text (8,192,000 bytes); zero eager detail arrays; complete unfiltered impact');
 });
+
+test('B6C-E1 conflict is non-retryable by the editor; legacy and real transaction errors still require reconciliation',()=>{
+  for(const failure of [view.lifecycleFailure,view.requestFailure,view.dependencyFailure,view.healthFailure]){
+    const corrected=failure({code:'PT409',message:'untrusted response text'});
+    assert.equal(corrected.reconcile,true);
+    assert.match(corrected.message,/changed/i);
+    assert.match(corrected.message,/refresh/i);
+    assert(!corrected.message.includes('untrusted response text'));
+    assert.deepEqual(corrected,failure({code:'40001'}));
+    const deadlock=failure({code:'40P01'});
+    assert.equal(deadlock.reconcile,true);
+    assert.match(deadlock.message,/not confirmed/i);
+    assert.notEqual(deadlock.message,corrected.message);
+  }
+});

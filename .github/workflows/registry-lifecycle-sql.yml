@@ -137,3 +137,34 @@ jobs:
         env:
           PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: bash tests/contract-registry-b6b-preflight.sh
+      - name: Qualify separate B6C-E1 correction on disposable databases only
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          # Historical tests and release byte verification above are unchanged.
+          # Run their new-error equivalents without editing the historical files.
+          for db in akatsuki_a2b_fixture akatsuki_b6a_fixture; do
+            export PGDATABASE="$db"
+            psql -X -v ON_ERROR_STOP=1 -f sql/akatsuki_contract_registry_b6c_e1.sql
+            psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-b6c-e1.sql
+            files=(a2b:1 a2c:1 a3a:1 a3b:1)
+            if [[ "$db" == akatsuki_a2b_fixture ]]; then files+=(r2b:2); fi
+            for entry in "${files[@]}"; do
+              name=${entry%:*}
+              expected=${entry#*:}
+              source="tests/contract-registry-$name.sql"
+              [[ $(grep -c 'exception when serialization_failure then' "$source") == "$expected" ]]
+              sed "s/exception when serialization_failure then/exception when sqlstate 'PT409' then/g" "$source" > "$temp/$name.sql"
+              psql -X -v ON_ERROR_STOP=1 -f "$temp/$name.sql"
+            done
+            # A second application must stop on a predecessor mismatch.
+            if psql -X -v ON_ERROR_STOP=1 -f sql/akatsuki_contract_registry_b6c_e1.sql > "$temp/replay.log" 2>&1; then
+              echo 'Unexpected correction replay success'; exit 1
+            fi
+            grep -F 'B6C-E1 predecessor mismatch' "$temp/replay.log"
+            psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-b6c-e1.sql
+          done
+          node tools/verify-registry-release.cjs
