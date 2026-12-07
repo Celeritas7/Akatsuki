@@ -76,6 +76,15 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     .aka-contract-field {font:inherit;color:var(--text-primary);background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:10px;padding:10px 12px;min-height:44px;min-width:0;width:100%;box-sizing:border-box;}
     .aka-contract-spec {white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;padding:10px;background:var(--bg-primary);border-radius:10px;font-size:.8rem;}
     .aka-contract-note {font-size:.9rem;color:var(--text-secondary);line-height:1.5;}
+    .aka-app-shell { position:relative; z-index:1; display:flex; min-height:100vh; align-items:stretch; }
+    /* B6D-F3: the phone/tablet content scrolls inside the visible viewport.
+       Hub growth and browser toolbar resizing must not move the tab bar. */
+    @media (max-width:899px) {
+      .aka-app-shell { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; width:100%; height:100vh; height:100dvh; min-height:0; overflow:hidden; }
+      .aka-app-shell > main { min-width:0; min-height:0; max-width:100%; overflow:auto; overscroll-behavior-y:contain; overflow-wrap:anywhere; }
+      .aka-app-shell > main > * { flex-shrink:0; }
+      .aka-mobile-nav { position:relative; min-width:0; box-sizing:border-box; }
+    }
     .aka-bottom-btn { flex:1;min-width:0;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:transparent;border:none;color:var(--text-secondary);font:600 .70rem 'Outfit',system-ui,sans-serif;cursor:pointer;padding:3px 0; }
     .aka-bottom-btn[aria-current="page"] { color:#fb923c; }
     .aka-bottom-btn:focus-visible { outline:2px solid #fb923c;outline-offset:-3px; }
@@ -123,7 +132,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   </div>
 </sc-if>
 <sc-if value="{{ showApp }}" hint-placeholder-val="{{ true }}">
-<div data-screen-label="Akatsuki" style="position:relative; z-index:1; display:flex; min-height:100vh; align-items:stretch">
+<div data-screen-label="Akatsuki" class="aka-app-shell">
   <sc-if value="{{ navRail }}" hint-placeholder-val="{{ true }}">
     <nav aria-label="Primary navigation" style="width:212px; flex:none; padding:28px 16px; display:flex; flex-direction:column; gap:28px; border-right:1px solid rgba(239,68,68,.25); background:linear-gradient(180deg, rgba(239,68,68,.06), rgba(18,18,26,0) 40%), var(--bg-secondary)">
       <div style="display:flex; align-items:center; gap:10px; padding:0 8px">
@@ -1467,7 +1476,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     </sc-if>
   </main>
   <sc-if value="{{ mobile }}" hint-placeholder-val="{{ false }}">
-    <nav aria-label="Sections" style="position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;padding:0 4px env(safe-area-inset-bottom,0);background:rgba(18,18,26,.96);border-top:1px solid rgba(239,68,68,.25)">
+    <nav aria-label="Sections" class="aka-mobile-nav" style="z-index:20;display:flex;padding:0 4px env(safe-area-inset-bottom,0);background:rgba(18,18,26,.96);border-top:1px solid rgba(239,68,68,.25)">
       <button type="button" class="aka-bottom-btn" aria-current="{{ currentToday }}" onClick="{{ goToday }}"><span aria-hidden="true" style="font-size:1.15rem">⌂</span>Today</button>
       <button type="button" class="aka-bottom-btn" aria-current="{{ currentReminders }}" onClick="{{ goReminders }}"><span aria-hidden="true" style="font-size:1.15rem">📣</span>Reminders</button>
       <button type="button" class="aka-bottom-btn" aria-current="{{ currentDaily }}" onClick="{{ goDaily }}"><span aria-hidden="true" style="font-size:1.15rem">📅</span>Daily</button>
@@ -1903,6 +1912,10 @@ class Component extends DCLogic {
       Object.assign(next,this.emptyContracts('idle'));
     }
     this.setState(next,()=>{
+      if((this.state.vw||window.innerWidth)<900 && typeof document!=='undefined') {
+        const content=document.querySelector?.('.aka-app-shell > main');
+        if(content)content.scrollTop=0;
+      }
       if(view==='hub') this.nameRecovery(this.accountTicket());
       if(view==='contracts') this.loadContracts();
       if(view==='today')this.loadToday();
@@ -3565,7 +3578,7 @@ class Component extends DCLogic {
       authEmail: S.authEmail || '', setAuthEmail: (e) => this.setState({ authEmail: e.target.value }),
       sendLink: () => this.sendLink(), signOut: () => this.sb && this.sb.auth.signOut(), reloadLive: () => this.loadLive(),
       atmosphere, navRail: nav === 'rail' && !mobile, navBar: nav === 'bar' && !mobile, mobile,
-      mainPad: mobile ? '16px 16px calc(96px + env(safe-area-inset-bottom, 0px))' : '28px 32px 48px',
+      mainPad: mobile ? '16px 16px 24px' : '28px 32px 48px',
       tabChannelColor: S.view === 'channel' ? '#f97316' : '#8888aa', tabBoardColor: S.view === 'board' ? '#f97316' : '#8888aa',
       tabStandingColor: S.view === 'standing' ? '#f97316' : '#8888aa', tabHubColor: S.view === 'hub' ? '#f97316' : '#8888aa', tabSettingsColor: S.settingsOpen ? '#f97316' : '#8888aa',
       settingsOpen: !!S.settingsOpen, openSettings: () => this.setState({ settingsOpen: true }), closeSettings: () => this.setState({ settingsOpen: false }), stop: (e) => e.stopPropagation(),
