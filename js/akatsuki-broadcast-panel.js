@@ -78,6 +78,8 @@
     details.task-folder > summary::after { content: '+'; color: #bfb4aa; font-size: 20px; }
     details.task-folder[open] > summary::after { content: '−'; }
     .folder-items { padding: 0 12px 8px; }
+    .section-stack { display:flex; flex-direction:column; gap:14px; }
+    .section-stack:empty { display:none; }
     @media (min-width: 480px) { .folders { grid-template-columns: repeat(3, minmax(0, 1fr)); } }`;
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -103,7 +105,7 @@
     let workspaceTarget=null,workspaceRead=null;
     const workspace=opts.reminderWorkspace===true&&app==='akatsuki'&&!!opts.owner;
     const active=()=>typeof opts.isCurrent!=='function'||opts.isCurrent();
-    function navigate(folder, form = null) { if(!active()||!sheet)return;abortWorkspaceRead();settingsMode=false;folderId=folder;editor=form;render(); }
+    function navigate(folder, form = null) { if(!active()||!sheet||(workspace&&sheet.querySelector('.box[aria-busy=true]')))return;abortWorkspaceRead();settingsMode=false;folderId=folder;editor=form;render(); }
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
     async function pushState() {
@@ -150,13 +152,13 @@
       msg.className = 'msg'; msg.textContent = 'Off for this device.'; render();
     }
 
-    async function renderSettings(box,current) {
+    async function renderSettings(box,current,retryRender=render,lockBox=box) {
       if(!settingsMode)box.appendChild(el('h3',null,'Reminder settings'));
       const loading=el('div','muted','Loading reminder settings…');loading.setAttribute('role','status');box.appendChild(loading);
       const retry=(message)=>{
         if(!current())return;
         loading.textContent=message;
-        const button=el('button','small','Retry settings');button.onclick=()=>{if(current())render();};box.appendChild(button);
+        const button=el('button','small','Retry settings');button.onclick=()=>{if(current())retryRender();};box.appendChild(button);
       };
       let settingResult;
       try {
@@ -176,13 +178,13 @@
       const settingLabel=el('label',null,'Default snooze (minutes)');settingLabel.appendChild(defaultMinutes);
       const settingMsg=el('div','msg');settingMsg.setAttribute('role','status');
       async function action(msg,run) {
-        if(!current()||box.getAttribute('aria-busy')==='true')return;
+        if(!current()||lockBox.getAttribute('aria-busy')==='true')return;
         if(navigator.onLine===false){msg.textContent='Offline — reconnect before changing reminder settings.';return;}
-        const controls=[...box.querySelectorAll('button,input,select')].filter(control=>!control.disabled);
-        controls.forEach(control=>control.disabled=true);box.setAttribute('aria-busy','true');msg.textContent='Saving…';
+        const controls=[...lockBox.querySelectorAll('button,input,select')].filter(control=>!control.disabled);
+        controls.forEach(control=>control.disabled=true);lockBox.setAttribute('aria-busy','true');msg.textContent='Saving…';
         try {await run();}
         catch(e){if(current())msg.textContent=e.message||String(e);}
-        finally {if(current()){controls.forEach(control=>control.disabled=false);box.removeAttribute('aria-busy');}}
+        finally {if(current()){controls.forEach(control=>control.disabled=false);lockBox.removeAttribute('aria-busy');}}
       }
       const saveSettings=el('button','small','Save snooze setting');
       saveSettings.onclick=()=>{
@@ -203,7 +205,7 @@
         if(!current())return;
         pm.textContent='Notification settings unavailable.';
         const retry=el('button','small','Retry notifications');
-        retry.onclick=()=>{if(current()&&box.getAttribute('aria-busy')!=='true')render();};rowb.appendChild(retry);
+        retry.onclick=()=>{if(current()&&lockBox.getAttribute('aria-busy')!=='true')retryRender();};rowb.appendChild(retry);
       };
       let st,deviceResult;
       try {
@@ -300,7 +302,7 @@
       confirmation.append(el('strong','ok','Reminder saved'),el('div',null,summary),
         el('div','muted',wasSource?'Your checklist completion is unchanged.':'The originating task and completed reminder history are unchanged.'));
       const finish=el('button','primary','Close');finish.type='button';finish.onclick=close;
-      ++renderVersion;box.replaceChildren(el('h2',null,'Reminder saved'),confirmation,finish);finish.focus();
+      abortSectionReads();++renderVersion;box.replaceChildren(el('h2',null,'Reminder saved'),confirmation,finish);finish.focus();
       // An optional observer must not turn an already confirmed write into a retry.
       try{opts.onSaved?.();}catch{}
     }
@@ -337,8 +339,215 @@
         finally{if(current()){box.removeAttribute('aria-busy');back.disabled=false;confirmButton.disabled=dispatched;}}
       };
     }
+    // B6D-F2: owner-bound workspace only. Mutable reminders and history are
+    // always read fresh. Only the verified location catalog is reused, for
+    // at most 30 seconds, inside the current open window.
+    const sectionReads=new Set();
+    let locationCache=null;
+    const abortSectionReads=()=>{for(const controller of sectionReads)controller.abort();sectionReads.clear();};
+    function clearDirectoryReads(){abortSectionReads();locationCache=null;}
+    async function ownedRows(query,current){
+      if(!current()||navigator.onLine===false)throw Error('Reconnect to load this section.');
+      const controller=new AbortController();sectionReads.add(controller);
+      let timer;
+      const stop=new Promise((_,reject)=>{
+        controller.signal.addEventListener('abort',()=>reject(Error('Read cancelled.')),{once:true});
+        timer=setTimeout(()=>{reject(Error('Read timed out.'));controller.abort();},15000);
+      });
+      try{
+        query=query.eq('user_id',opts.owner);
+        if(typeof query.abortSignal==='function')query=query.abortSignal(controller.signal);
+        const result=await Promise.race([Promise.resolve(query),stop]);
+        if(!current()||controller.signal.aborted)throw Error('Read cancelled.');
+        if(result?.error)throw result.error;
+        if(!Array.isArray(result?.data)||result.data.some(row=>!row||row.user_id!==opts.owner))throw Error('Section ownership could not be verified.');
+        return result.data;
+      }finally{clearTimeout(timer);sectionReads.delete(controller);}
+    }
+    async function workspaceLocations(current){
+      if(!current()||navigator.onLine===false)throw Error('Reconnect to load places.');
+      if(locationCache?.owner===opts.owner&&performance.now()-locationCache.at<30000)return locationCache.rows;
+      const [places,areas]=await Promise.all([
+        ownedRows(supabase.from('akatsuki_places').select('id,user_id,label,lat,lng,retired_at').is('retired_at',null).not('lat','is',null).order('ord',{nullsFirst:false}),current),
+        ownedRows(supabase.from('akatsuki_areas').select('id,user_id,label,country,lat,lng,retired_at').is('retired_at',null).not('lat','is',null).order('label'),current)
+      ]);
+      if(!current())throw Error('Read cancelled.');
+      const rows=[places.map(p=>({...p,hub:hubOf(p),key:'p:'+p.id})),
+        areas.map(a=>({...a,key:'a:'+a.id,hub:({JP:'jp',IN:'in',HK:'hk'})[String(a.country||'').toUpperCase()]||hubOf(a)}))];
+      locationCache={owner:opts.owner,at:performance.now(),rows};
+      return rows;
+    }
+    function appendRules(box,rules,places,areas,current){
+      if (folderId === 'general' && (rules || []).length) {
+        const label = (r) => { const p = r.area_id ? areas.find(q => q.id === r.area_id) : (places || []).find(q => q.id === r.place_id);
+          if (!p) return r.place_id || 'area'; const h = HUBS.find(x => x.id === p.hub); return (h ? h.label.split(' ')[0] + ' ' : '') + p.label + (r.area_id ? ' (area)' : ''); };
+        box.appendChild(el('h3', null, 'When I arrive'));
+        for (const r of rules) {
+          const it = el('div', 'item'); const tx = el('div', 't'); tx.appendChild(el('b', null, r.title));
+          tx.appendChild(el('div', 'muted', `${label(r)} · ${r.mode === 'once' ? 'next arrival only' : 'first arrival each day'}` + (r.last_fired_at ? ` · last ${fmt(r.last_fired_at)}` : ' · not fired yet')));
+          const controls = el('div', 'actions');
+          const edit = el('button', 'small', 'Edit');
+          edit.onclick = () => navigate('general', {...r, kind:'arrival'});
+          const c = el('button', 'small', 'Cancel');
+          c.onclick=async()=>{if(!current()||(workspace&&sheet.querySelector('.box[aria-busy=true]'))||!confirm(`Stop "${r.title}"?`)||!current())return;const {error}=await supabase.rpc('akatsuki_broadcast_rule_cancel',{p_id:r.id});if(!current())return;if(error)alert(error.message);render();};
+          controls.append(edit, c); tx.appendChild(controls); it.append(tx); box.appendChild(it);
+        }
+      }
+
+    }
+    function appendScheduled(box,sched,current){
+      if (folderId) {
+      for (const [kind, label] of [['task', workspace?'One-time reminders':'Tasks'], ['rule', workspace?'Repeating reminders':'Rules']]) {
+        const grouped = sched.filter(r => (r.category || 'general') === folderId && (r.repeat_days > 0) === (kind === 'rule'));
+        const folder = el('section', 'task-folder');
+        folder.appendChild(el('h3', null, `${label} · ${grouped.length}`));
+        const items = el('div', 'folder-items');
+        if (!grouped.length) items.appendChild(el('div', 'muted', `No ${label.toLowerCase()} in this folder yet.`));
+        for (const r of grouped) {
+          const it = el('div', 'item'); const tx = el('div', 't'); tx.appendChild(el('b', null, r.title));
+          tx.appendChild(el('div', 'muted', (r.snoozes ? `snoozed to ${fmt(r.show_at)} · due ${fmt(r.due_at)}` : fmt(r.due_at)) + (r.push_note ? ' · ' + r.push_note : '')));
+          if (r.conditions) tx.appendChild(el('div','muted',`${({time:'Time window',presence:'At place',arrival:'Arrival'})[r.conditions.mode]} · ${r.conditions.window_start.slice(0,5)}–${r.conditions.window_end.slice(0,5)} · ${r.conditions.weekdays.map(d=>['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][d-1]).join(', ')} · ${r.conditions.timezone}`));
+          const actions = el('div', 'actions');
+          const edit = el('button', 'small', 'Edit'); edit.onclick = () => navigate(folderId, {...r, kind}); actions.appendChild(edit);
+          const itemError = el('div', 'msg'); itemError.setAttribute('role', 'status');
+          for (const [action, label] of [[r.state === 'paused' ? 'resume' : 'pause', r.state === 'paused' ? 'Resume' : 'Pause'], ['delete', workspace?'Cancel reminder':'Delete']]) {
+            const control = el('button', 'small', label);
+            control.onclick = async () => {
+              if(!current()||(workspace&&sheet.querySelector('.box[aria-busy=true]'))||(action==='delete'&&!confirm(`Delete "${r.title}" and stop its future reminders?`))||!current())return;
+              control.disabled = true;
+              try {
+                const {error} = await supabase.rpc('akatsuki_broadcast_manage', {p_id:r.id,p_action:action});
+                if(!current())return;
+                if(error)throw error;
+                render();
+              } catch (e) { itemError.textContent = e.message; control.disabled = false; }
+            };
+            actions.appendChild(control);
+          }
+          tx.appendChild(el('div', 'muted', (r.state === 'paused' ? 'Paused' : Date.parse(r.show_at) <= Date.now() ? 'Pending' : 'Scheduled') + (r.repeat_days ? ` · every ${r.repeat_days} day(s)` : ' · once')));
+          const change = el('select'); change.setAttribute('aria-label', `Move ${r.title} to folder`);
+          for (const [value, folderLabel] of Object.entries(CATEGORIES)) { const o = el('option', null, folderLabel); o.value = value; change.appendChild(o); }
+          change.value = r.category || 'general';
+          change.onchange=async()=>{if(!current()||(workspace&&sheet.querySelector('.box[aria-busy=true]'))){change.value=r.category||'general';return;}change.disabled=true;const {error}=await supabase.rpc('akatsuki_broadcast_category',{p_id:r.id,p_category:change.value});if(!current())return;if(error)alert(error.message);render();};
+          tx.appendChild(change);
+          tx.append(actions, itemError); it.append(tx); items.appendChild(it);
+        }
+        folder.appendChild(items); box.appendChild(folder);
+      }
+      }
+    }
+    function appendArchive(box,history){
+      const past = (history || []).filter(r => !folderId || (r.category || 'general') === folderId).sort((a, b) => (b.done_at || b.due_at).localeCompare(a.done_at || a.due_at));
+      const archive = el('details', 'task-folder');
+      const archiveSummary = el('summary'); archiveSummary.append(el('span', null, 'Archive'), el('span', 'muted', `${past.length} completed or closed`)); archive.appendChild(archiveSummary);
+      const archiveItems = el('div', 'folder-items');
+      if (!past.length) archiveItems.appendChild(el('div', 'muted', 'The archive is empty.'));
+      for (const r of past) {
+        const it = el('div', 'item'); const tx = el('div', 't'); tx.appendChild(el('b', null, r.title));
+        const folderLabel = CATEGORIES[r.category || 'general'] || CATEGORIES.general;
+        tx.appendChild(el('div', 'muted', `${folderLabel} · ` + (r.state === 'done' ? `done ${fmt(r.done_at)} in ${r.done_by || '?'}` : r.state === 'skipped' ? 'skipped this occurrence' : 'cancelled'))); it.appendChild(tx); archiveItems.appendChild(it);
+      }
+      archive.appendChild(archiveItems); box.appendChild(archive);
+
+    }
+    function appendActivity(box,eventResult){
+      const log = el('details', 'task-folder'); log.appendChild(el('summary', null, 'Activity history'));
+      const logItems = el('div', 'folder-items');
+      if (eventResult.error) logItems.appendChild(el('div','msg',eventResult.error.message));
+      const events = (eventResult.data || []).filter(e => !folderId || (e.details?.category || 'general') === folderId);
+      if (!events.length && !eventResult.error) logItems.appendChild(el('div','muted','No activity recorded yet. History starts with this update.'));
+      for (const e of events) {
+        const item = el('div','item'); const tx = el('div','t');
+        tx.append(el('b',null,e.details?.title || 'Task'),el('div','muted',`${e.event_type.replaceAll('_',' ')} · ${fmt(e.happened_at)}${e.app ? ' · ' + e.app : ''}`));
+        if (e.event_type === 'snoozed' && e.details?.show_at) tx.appendChild(el('div','muted','Remind again: ' + fmt(e.details.show_at)));
+        item.appendChild(tx); logItems.appendChild(item);
+      }
+      log.appendChild(logItems); box.appendChild(log);
+    }
+    function renderWorkspaceDirectory(box,current){
+      const folderCounts=new Map();
+      if(!folderId){
+        const folders=el('div','folders');
+        for(const [value,label] of Object.entries(CATEGORIES)){
+          const folder=el('button','folder');folder.dataset.category=value;
+          const count=el('span','muted','Loading…');
+          folder.append(document.createTextNode(label),count);folderCounts.set(value,count);
+          folder.onclick=()=>navigate(value);folders.appendChild(folder);
+        }
+        box.appendChild(folders);
+      }else{
+        const actions=el('div','actions');
+        const task=el('button','primary','+ New reminder');task.onclick=()=>navigate(folderId,{kind:'task'});
+        const rule=el('button','primary','+ Repeating reminder');rule.onclick=()=>navigate(folderId,{kind:'rule'});
+        actions.append(task,rule);box.appendChild(actions);
+      }
+      // Independent sections render in place. Retries leave other sections,
+      // expanded history and scroll position intact.
+      function section(slot,label,fetch,show,lazy=false,onFailure=()=>{}){
+        let state='idle';
+        const load=async()=>{
+          if(!current()||state==='loading'||state==='ready')return;
+          state='loading';slot.replaceChildren();const status=el('div','muted','Loading '+label+'…');
+          status.setAttribute('role','status');slot.appendChild(status);
+          try{
+            const data=await fetch();
+            if(!current())return;
+            slot.replaceChildren();show(data);state='ready';
+          }catch(error){
+            if(!current())return;
+            state='failed';onFailure();slot.replaceChildren(el('div','msg',label+' unavailable. Retry to load.'));
+            const retry=el('button','small','Retry '+label);retry.onclick=load;slot.appendChild(retry);
+          }
+        };
+        if(!lazy)void load();
+        return load;
+      }
+      const activeSlot=el('div','section-stack');box.appendChild(activeSlot);
+      section(activeSlot,'schedules',()=>Promise.all([
+        ownedRows(supabase.from('akatsuki_broadcasts').select('id,user_id,title,body,due_at,show_at,state,snoozes,done_at,done_by,push_note,category,repeat_days,timezone,task_id')
+          .in('state',['scheduled','paused']).order('show_at'),current),
+        folderId?ownedRows(supabase.from('akatsuki_task_conditions').select('*'),current):Promise.resolve([])
+      ]),([rows,conditions])=>{
+        const sched=rows.map(row=>({...row,conditions:conditions.find(c=>c.task_id===row.task_id)||null}));
+        if(folderId)appendScheduled(activeSlot,sched,current);
+        else for(const [value,count] of folderCounts){
+          const entries=sched.filter(r=>(r.category||'general')===value);
+          const pending=entries.filter(r=>r.state==='scheduled'&&Date.parse(r.show_at)<=Date.now()).length;
+          count.textContent=pending+' pending · '+entries.length+' reminders';
+        }
+      },false,()=>{for(const count of folderCounts.values())count.textContent='Unavailable';});
+      if(folderId==='general'){
+        const arrivalSlot=el('div','section-stack');activeSlot.before(arrivalSlot);
+        section(arrivalSlot,'arrival rules',async()=>{
+          const rows=await ownedRows(supabase.from('akatsuki_broadcast_rules').select('id,user_id,place_id,area_id,title,body,mode,state,last_fired_at,fired_count').eq('state','active').order('created_at'),current);
+          const [places,areas]=rows.length?await workspaceLocations(current):[[],[]];
+          return {rows,places,areas};
+        },({rows,places,areas})=>appendRules(arrivalSlot,rows,places,areas,current));
+      }
+      function lazyDetails(label,fetch,append){
+        const detail=el('details','task-folder'),summary=el('summary',null,label),slot=el('div','folder-items');
+        detail.append(summary,slot);box.appendChild(detail);
+        const load=section(slot,label.toLowerCase(),fetch,data=>{
+          const temp=el('div');append(temp,data);
+          const built=temp.firstElementChild;
+          summary.replaceChildren(...built.querySelector('summary').childNodes);
+          slot.replaceChildren(...built.querySelector('.folder-items').childNodes);
+        },true);
+        detail.addEventListener('toggle',()=>{if(detail.open)void load();});
+      }
+      lazyDetails('Archive',()=>ownedRows(supabase.from('akatsuki_broadcasts').select('id,user_id,title,state,done_at,done_by,due_at,category')
+        .in('state',['done','skipped','cancelled']).order('updated_at',{ascending:false}).limit(100),current),appendArchive);
+      lazyDetails('Activity history',()=>ownedRows(supabase.from('akatsuki_task_events').select('id,user_id,event_type,happened_at,app,details,task_id')
+        .order('happened_at',{ascending:false}).limit(100),current),(slot,data)=>appendActivity(slot,{data}));
+      if(!folderId){
+        const settingsSlot=el('div','section-stack');box.appendChild(settingsSlot);
+        const reload=()=>{if(!current())return;settingsSlot.replaceChildren();void renderSettings(settingsSlot,current,reload,box);};
+        reload();
+      }
+    }
     async function render() {
       if(!active()||!sheet)return;
+      abortSectionReads();
       const version = ++renderVersion;
       const scheduleDirectory=workspace&&!editor&&!settingsMode;
       sheet.classList.toggle('workspace-schedules',scheduleDirectory);
@@ -357,6 +566,7 @@
       if(settingsMode){await renderSettings(box,current);return;}
       if(!compact) box.appendChild(el('div', 'muted', workspace?'A reminder appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.':'A broadcast appears when its time and place conditions match. Complete it, snooze it, or choose Skip. Unfinished windows use your default snooze.'));
 
+      if(scheduleDirectory){renderWorkspaceDirectory(box,current);return;}
       let sched=[];
       const scheduleLoading=scheduleDirectory?el('div','muted','Loading schedules…'):null;
       if(scheduleLoading){scheduleLoading.setAttribute('role','status');box.appendChild(scheduleLoading);}
@@ -393,13 +603,7 @@
       }
       let places,areaRows;
       if(workspace&&editor){
-        try{
-          [places,areaRows]=await workspaceReads(current,read=>Promise.all([
-            read(supabase.from('akatsuki_places').select('id,user_id,label,lat,lng,retired_at').eq('user_id',opts.owner).is('retired_at',null).not('lat','is',null).order('ord',{nullsFirst:false})),
-            read(supabase.from('akatsuki_areas').select('id,user_id,label,country,lat,lng,retired_at').eq('user_id',opts.owner).is('retired_at',null).not('lat','is',null).order('label'))
-          ]));
-          if(!Array.isArray(places)||!Array.isArray(areaRows)||[...places,...areaRows].some(p=>p.user_id!==opts.owner))throw Error('Place options could not be verified.');
-        }catch(e){if(current())box.appendChild(el('div','msg','Reminder options unavailable. Close and reopen to retry.'));return;}
+        places=[];areaRows=[];
       }else{
         ({data:places}=await supabase.from('akatsuki_places').select('id,label,lat,lng,retired_at').is('retired_at',null).not('lat','is',null).order('ord',{nullsFirst:false}));
         if(!current())return;
@@ -407,7 +611,7 @@
       }
       if(!current())return;
       (places || []).forEach(p=>{p.hub=hubOf(p);p.key='p:'+p.id;});
-      const areas = (areaRows || []).map(a => ({ ...a, key: 'a:' + a.id, hub: ({ JP: 'jp', IN: 'in', HK: 'hk' })[String(a.country || '').toUpperCase()] || hubOf(a) }));
+      let areas = (areaRows || []).map(a => ({ ...a, key: 'a:' + a.id, hub: ({ JP: 'jp', IN: 'in', HK: 'hk' })[String(a.country || '').toUpperCase()] || hubOf(a) }));
       if (editor) {
         const editing = editor;
         if(compact && sourceTask) {
@@ -470,12 +674,11 @@
         const pl = el('select'), md = el('select');
         [['daily_first', 'First arrival of each day'], ['once', 'Next arrival only']].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; md.appendChild(o); });
         // hub switch: only hubs that have places; remembered on this device; Japan first by default
-        const targets = [...(places || []), ...areas];
-        const hubs = HUBS.filter(h => targets.some(p => p.hub === h.id));
-        if (targets.some(p => p.hub === 'other')) hubs.push({ id: 'other', label: '🌐 Other' });
-        const hb = el('select'); hubs.forEach(h => { const o = el('option', null, h.label); o.value = h.id; hb.appendChild(o); });
+        const hb=el('select');
+        let locationState=workspace?'idle':'ready';
+        const locationStatus=el('div','muted');locationStatus.setAttribute('role','status');
+        const locationRetry=el('button','small','Retry places');locationRetry.type='button';locationRetry.hidden=true;
         if (editing.kind === 'arrival') md.value = editing.mode;
-        const saved = condition ? targets.find(p => p.key === (condition.area_id ? 'a:' + condition.area_id : 'p:' + condition.place_id))?.hub : editing.kind === 'arrival' ? targets.find(p => p.key === (editing.area_id ? 'a:' + editing.area_id : 'p:' + editing.place_id))?.hub : hubGet(); hb.value = hubs.some(h => h.id === saved) ? saved : (hubs[0] ? hubs[0].id : '');
         const fillPlaces = () => {
           pl.replaceChildren();
           for (const [name, list] of [['My places', places || []], ['Areas', areas]]) {
@@ -486,10 +689,35 @@
           }
           if ([...pl.options].some(o => o.value === 'p:home')) pl.value = 'p:home';
         };
-        hb.addEventListener('change', () => { hubSet(hb.value); fillPlaces(); });
-        fillPlaces();
-        if (editing.kind === 'arrival') pl.value = editing.area_id ? 'a:' + editing.area_id : 'p:' + editing.place_id;
-        if (condition && condition.mode !== 'time') pl.value = condition.area_id ? 'a:' + condition.area_id : 'p:' + condition.place_id;
+        const populatePlaces=()=>{
+          const targets=[...(places||[]),...areas];
+          const hubs=HUBS.filter(h=>targets.some(p=>p.hub===h.id));
+          if(targets.some(p=>p.hub==='other'))hubs.push({id:'other',label:'🌐 Other'});
+          hb.replaceChildren();hubs.forEach(h=>{const o=el('option',null,h.label);o.value=h.id;hb.appendChild(o);});
+          const saved = condition ? targets.find(p => p.key === (condition.area_id ? 'a:' + condition.area_id : 'p:' + condition.place_id))?.hub : editing.kind === 'arrival' ? targets.find(p => p.key === (editing.area_id ? 'a:' + editing.area_id : 'p:' + editing.place_id))?.hub : hubGet();
+          hb.value=hubs.some(h=>h.id===saved)?saved:(hubs[0]?.id||'');
+          fillPlaces();
+          if (editing.kind === 'arrival') pl.value = editing.area_id ? 'a:' + editing.area_id : 'p:' + editing.place_id;
+          if (condition && condition.mode !== 'time') pl.value = condition.area_id ? 'a:' + condition.area_id : 'p:' + condition.place_id;
+        };
+        hb.addEventListener('change',()=>{hubSet(hb.value);fillPlaces();});
+        if(!workspace)populatePlaces();
+        const needsPlace=()=>['arrive','presence','arrival_window'].includes(when.value);
+        const loadPlaces=async()=>{
+          if(!current()||!workspace||!needsPlace()||['loading','ready'].includes(locationState))return;
+          locationState='loading';hb.disabled=pl.disabled=true;locationRetry.hidden=true;locationStatus.textContent='Loading places…';
+          try{
+            [places,areas]=await workspaceLocations(current);
+            if(!current())return;
+            populatePlaces();locationState='ready';hb.disabled=pl.disabled=false;
+            locationStatus.textContent=pl.options.length?'':'No saved places available.';
+            updateSummary();
+          }catch(error){
+            if(!current())return;
+            locationState='failed';locationStatus.textContent='Place options unavailable.';locationRetry.hidden=!needsPlace();
+          }
+        };
+        locationRetry.onclick=loadPlaces;
         const lhb = el('label', null, 'Hub'); lhb.appendChild(hb);
         const lpl = el('label', null, 'Place'); lpl.appendChild(pl);
         const lmd = el('label', null, 'Arrival frequency'); lmd.appendChild(md);
@@ -512,6 +740,7 @@
           conversionHint.hidden=editing.kind!=='arrival'||a;
           lw.style.display=lr.style.display=recurrenceHint.style.display=a?'none':'';
           ld.hidden=a||repeat.value!=='custom';lhb.style.display=lpl.style.display=place?'':'none';lmd.style.display=a?'':'none';
+          if(workspace){locationStatus.hidden=!place;locationRetry.hidden=!place||locationState!=='failed';if(place&&locationState==='idle')void loadPlaces();}
           fromLabel.hidden=toLabel.hidden=weekBox.hidden=conditionHint.hidden=dayPresets.hidden=!combined;
           dueHeading.textContent=combined?'Start checking from':'Date and time';
           recurrenceHint.textContent=`Repeats use ${zone}. After Done or Skip, the next future scheduled date is used. ${combined?'Allowed days and hours limit when it appears; unfinished windows use your default snooze.':'Unfinished tasks remain pending until snoozed, completed or skipped.'}`;
@@ -563,6 +792,7 @@
           if(workspace&&navigator.onLine===false){addMsg.textContent='Offline — reconnect before saving. Your reminder draft is retained.';return;}
           addMsg.className = 'msg'; addMsg.textContent = '';
           if (!t.value.trim()) { addMsg.textContent = 'Give it a title.'; return; }
+          if(workspace&&needsPlace()&&locationState!=='ready'){addMsg.textContent='Load your place options before saving this location reminder.';return;}
           if (when.value === 'arrive') {
             if (!pl.value) { addMsg.textContent = 'Pick a place.'; return; }
             beginSave();
@@ -616,7 +846,9 @@
         if(compact) {
           const advanced=el('details','editor-options');advanced.open=!!condition||editing.kind==='arrival';
           advanced.appendChild(el('summary',null,'Message and advanced scheduling'));
-          const fields=el('div');fields.append(lb,lwhen,conversionHint,lhb,lpl,lmd,fromLabel,toLabel,dayPresets,weekBox,conditionHint,recurrenceHint);advanced.appendChild(fields);
+          const fields=el('div');fields.append(lb,lwhen,conversionHint,lhb,lpl,lmd,fromLabel,toLabel,dayPresets,weekBox,conditionHint,recurrenceHint);
+          if(workspace)fields.append(locationStatus,locationRetry);
+          advanced.appendChild(fields);
           box.append(lt,lw,lr,ld,advanced,summary,saveBar);
         } else box.append(lt,lb,lwhen,conversionHint,lhb,lpl,lmd,lw,fromLabel,toLabel,dayPresets,weekBox,conditionHint,lr,ld,recurrenceHint,summary,saveBar);
         showWhen();updateSummary();
@@ -628,91 +860,17 @@
       const { data: rules } = await supabase.from('akatsuki_broadcast_rules').select('id,place_id,area_id,title,body,mode,state,last_fired_at,fired_count')
         .eq('state', 'active').order('created_at');
       if (!current()) return;
-      if (folderId === 'general' && (rules || []).length) {
-        const label = (r) => { const p = r.area_id ? areas.find(q => q.id === r.area_id) : (places || []).find(q => q.id === r.place_id);
-          if (!p) return r.place_id || 'area'; const h = HUBS.find(x => x.id === p.hub); return (h ? h.label.split(' ')[0] + ' ' : '') + p.label + (r.area_id ? ' (area)' : ''); };
-        box.appendChild(el('h3', null, 'When I arrive'));
-        for (const r of rules) {
-          const it = el('div', 'item'); const tx = el('div', 't'); tx.appendChild(el('b', null, r.title));
-          tx.appendChild(el('div', 'muted', `${label(r)} · ${r.mode === 'once' ? 'next arrival only' : 'first arrival each day'}` + (r.last_fired_at ? ` · last ${fmt(r.last_fired_at)}` : ' · not fired yet')));
-          const controls = el('div', 'actions');
-          const edit = el('button', 'small', 'Edit');
-          edit.onclick = () => navigate('general', {...r, kind:'arrival'});
-          const c = el('button', 'small', 'Cancel');
-          c.onclick=async()=>{if(!current()||!confirm(`Stop "${r.title}"?`)||!current())return;const {error}=await supabase.rpc('akatsuki_broadcast_rule_cancel',{p_id:r.id});if(!current())return;if(error)alert(error.message);render();};
-          controls.append(edit, c); tx.appendChild(controls); it.append(tx); box.appendChild(it);
-        }
-      }
-
-      if (folderId) {
-      for (const [kind, label] of [['task', workspace?'One-time reminders':'Tasks'], ['rule', workspace?'Repeating reminders':'Rules']]) {
-        const grouped = sched.filter(r => (r.category || 'general') === folderId && (r.repeat_days > 0) === (kind === 'rule'));
-        const folder = el('section', 'task-folder');
-        folder.appendChild(el('h3', null, `${label} · ${grouped.length}`));
-        const items = el('div', 'folder-items');
-        if (!grouped.length) items.appendChild(el('div', 'muted', `No ${label.toLowerCase()} in this folder yet.`));
-        for (const r of grouped) {
-          const it = el('div', 'item'); const tx = el('div', 't'); tx.appendChild(el('b', null, r.title));
-          tx.appendChild(el('div', 'muted', (r.snoozes ? `snoozed to ${fmt(r.show_at)} · due ${fmt(r.due_at)}` : fmt(r.due_at)) + (r.push_note ? ' · ' + r.push_note : '')));
-          if (r.conditions) tx.appendChild(el('div','muted',`${({time:'Time window',presence:'At place',arrival:'Arrival'})[r.conditions.mode]} · ${r.conditions.window_start.slice(0,5)}–${r.conditions.window_end.slice(0,5)} · ${r.conditions.weekdays.map(d=>['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][d-1]).join(', ')} · ${r.conditions.timezone}`));
-          const actions = el('div', 'actions');
-          const edit = el('button', 'small', 'Edit'); edit.onclick = () => navigate(folderId, {...r, kind}); actions.appendChild(edit);
-          const itemError = el('div', 'msg'); itemError.setAttribute('role', 'status');
-          for (const [action, label] of [[r.state === 'paused' ? 'resume' : 'pause', r.state === 'paused' ? 'Resume' : 'Pause'], ['delete', workspace?'Cancel reminder':'Delete']]) {
-            const control = el('button', 'small', label);
-            control.onclick = async () => {
-              if(!current()||(action==='delete'&&!confirm(`Delete "${r.title}" and stop its future reminders?`))||!current())return;
-              control.disabled = true;
-              try {
-                const {error} = await supabase.rpc('akatsuki_broadcast_manage', {p_id:r.id,p_action:action});
-                if(!current())return;
-                if(error)throw error;
-                render();
-              } catch (e) { itemError.textContent = e.message; control.disabled = false; }
-            };
-            actions.appendChild(control);
-          }
-          tx.appendChild(el('div', 'muted', (r.state === 'paused' ? 'Paused' : Date.parse(r.show_at) <= Date.now() ? 'Pending' : 'Scheduled') + (r.repeat_days ? ` · every ${r.repeat_days} day(s)` : ' · once')));
-          const change = el('select'); change.setAttribute('aria-label', `Move ${r.title} to folder`);
-          for (const [value, folderLabel] of Object.entries(CATEGORIES)) { const o = el('option', null, folderLabel); o.value = value; change.appendChild(o); }
-          change.value = r.category || 'general';
-          change.onchange=async()=>{if(!current())return;change.disabled=true;const {error}=await supabase.rpc('akatsuki_broadcast_category',{p_id:r.id,p_category:change.value});if(!current())return;if(error)alert(error.message);render();};
-          tx.appendChild(change);
-          tx.append(actions, itemError); it.append(tx); items.appendChild(it);
-        }
-        folder.appendChild(items); box.appendChild(folder);
-      }
-      }
+      appendRules(box,rules,places,areas,current);
+      appendScheduled(box,sched,current);
       const {data: history, error: historyError} = await supabase.from('akatsuki_broadcasts').select('id,title,state,done_at,done_by,due_at,category').in('state',['done','skipped','cancelled']).order('updated_at',{ascending:false}).limit(100);
       if (!current()) return;
       if (historyError) box.appendChild(el('div','msg',historyError.message));
-      const past = (history || []).filter(r => !folderId || (r.category || 'general') === folderId).sort((a, b) => (b.done_at || b.due_at).localeCompare(a.done_at || a.due_at));
-      const archive = el('details', 'task-folder');
-      const archiveSummary = el('summary'); archiveSummary.append(el('span', null, 'Archive'), el('span', 'muted', `${past.length} completed or closed`)); archive.appendChild(archiveSummary);
-      const archiveItems = el('div', 'folder-items');
-      if (!past.length) archiveItems.appendChild(el('div', 'muted', 'The archive is empty.'));
-      for (const r of past) {
-        const it = el('div', 'item'); const tx = el('div', 't'); tx.appendChild(el('b', null, r.title));
-        const folderLabel = CATEGORIES[r.category || 'general'] || CATEGORIES.general;
-        tx.appendChild(el('div', 'muted', `${folderLabel} · ` + (r.state === 'done' ? `done ${fmt(r.done_at)} in ${r.done_by || '?'}` : r.state === 'skipped' ? 'skipped this occurrence' : 'cancelled'))); it.appendChild(tx); archiveItems.appendChild(it);
-      }
-      archive.appendChild(archiveItems); box.appendChild(archive);
+      appendArchive(box,history);
 
       // History is deliberately separate from Archive: it records repeated actions.
       const eventResult = await supabase.from('akatsuki_task_events').select('id,event_type,happened_at,app,details,task_id').order('happened_at',{ascending:false}).limit(100);
       if (!current()) return;
-      const log = el('details', 'task-folder'); log.appendChild(el('summary', null, 'Activity history'));
-      const logItems = el('div', 'folder-items');
-      if (eventResult.error) logItems.appendChild(el('div','msg',eventResult.error.message));
-      const events = (eventResult.data || []).filter(e => !folderId || (e.details?.category || 'general') === folderId);
-      if (!events.length && !eventResult.error) logItems.appendChild(el('div','muted','No activity recorded yet. History starts with this update.'));
-      for (const e of events) {
-        const item = el('div','item'); const tx = el('div','t');
-        tx.append(el('b',null,e.details?.title || 'Task'),el('div','muted',`${e.event_type.replaceAll('_',' ')} · ${fmt(e.happened_at)}${e.app ? ' · ' + e.app : ''}`));
-        if (e.event_type === 'snoozed' && e.details?.show_at) tx.appendChild(el('div','muted','Remind again: ' + fmt(e.details.show_at)));
-        item.appendChild(tx); logItems.appendChild(item);
-      }
-      log.appendChild(logItems); box.appendChild(log);
+      appendActivity(box,eventResult);
       if (folderId) return;
       await renderSettings(box,current);
     }
@@ -726,7 +884,7 @@
       sheet.addEventListener('click', (e) => { if (e.target === sheet && !sheet.querySelector('.box[aria-busy=true]')) close(); });
       folderId = null; editor = null; root.appendChild(sheet); if(!deferRender)render();
     }
-    function close() { abortWorkspaceRead();workspaceTarget=null;sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
+    function close() { clearDirectoryReads();abortWorkspaceRead();workspaceTarget=null;sourceTask=null; ++renderVersion; if (sheet) { sheet.remove(); sheet = null; opts.onClosed?.(); } }
 
     return {
       mount(openFromHash=true) {
@@ -741,7 +899,7 @@
         if (openFromHash && location.hash === '#broadcast') open();
         return this;
       },
-      unmount() { abortWorkspaceRead();workspaceTarget=null;++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
+      unmount() { clearDirectoryReads();abortWorkspaceRead();workspaceTarget=null;++renderVersion; sourceTask=null; if (host) host.remove(); host = null; root = null; sheet = null; },
       openSettings() { if(!active()||sheet?.querySelector('.box[aria-busy=true]'))return;this.mount(false);if(sheet)close();open(true); },
       openNew() {
         if(!active()||sheet?.querySelector('.box[aria-busy=true]'))return;

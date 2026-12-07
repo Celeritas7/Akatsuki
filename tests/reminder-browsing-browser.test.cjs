@@ -11,7 +11,7 @@ function installClient(){
   let owner='owner-a';const listeners=new Set(),pending=new Set();
   window.fixtureReads=[];window.fixtureWrites=[];window.fixturePermissionRequests=0;
   window.fixtureHold=false;window.fixtureFail=false;window.fixtureIgnoreAbort=false;
-  window.fixtureHoldScheduleHistory=false;
+  window.fixtureHoldScheduleHistory=false;window.fixtureHoldDirectory=false;window.fixtureHoldPlaces=false;window.fixtureFailPlaces=false;
   if(window.Notification)Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>{
     fixturePermissionRequests++;return 'denied';
   }});
@@ -54,6 +54,8 @@ function installClient(){
     done('yesterday','Yesterday completed review','2026-12-06T03:00:00Z');
     done('older','Older completed review','2026-11-01T03:00:00Z');
     return {akatsuki_task_status:status,akatsuki_broadcasts:occurrences,
+      akatsuki_broadcast_rules:[{id:'rule-'+account,user_id:account,place_id:'home',area_id:null,title:'Arrival rule '+account,body:'',mode:'once',state:'active',fired_count:0}],
+      akatsuki_places:[{id:'home',user_id:account,label:'Home '+account,lat:35,lng:139,retired_at:null,ord:1}],
       akatsuki_reminder_settings:[{user_id:account,default_snooze_minutes:45}],akatsuki_push_subscriptions:[]};
   }
   const value=(row,key)=>key.split('.').reduce((r,k)=>r?.[k],row);
@@ -86,7 +88,7 @@ function installClient(){
         head:!!options.head,aborted:false,settled:false};fixtureReads.push(entry);
       const p={owner:account,finish(){
         if(entry.settled)return;entry.settled=true;pending.delete(p);signal?.removeEventListener('abort',abort);
-        if(isList&&(fixtureFail||!navigator.onLine))return resolve({data:null,error:{message:'Fixture network unavailable'},count:null});
+        if((['akatsuki_places','akatsuki_areas'].includes(table)&&fields.includes('retired_at')&&fixtureFailPlaces)||(isList&&(fixtureFail||!navigator.onLine)))return resolve({data:null,error:{message:'Fixture network unavailable'},count:null});
         let rows=(dataFor(account)[table]||[]).filter(row=>filters.every(([method,key,operand,extra])=>{
           const actual=value(row,key),comparison=cmp(actual,operand);
           return method==='eq'||method==='is'?actual===operand:method==='neq'?actual!==operand:
@@ -111,7 +113,9 @@ function installClient(){
       signal?.addEventListener('abort',abort,{once:true});
       const scheduleHistory=table==='akatsuki_broadcasts'&&filters.some(([method,key,values])=>
         method==='in'&&key==='state'&&Array.isArray(values)&&values.includes('cancelled'));
-      if((isList&&fixtureHold)||(scheduleHistory&&fixtureHoldScheduleHistory))pending.add(p);else p.finish();
+      const directory=table==='akatsuki_broadcasts'&&fields.includes('snoozes')&&filters.some(([m,k])=>m==='in'&&k==='state');
+      const locationOptions=['akatsuki_places','akatsuki_areas'].includes(table)&&fields.includes('retired_at')&&fields.includes('user_id');
+      if((isList&&fixtureHold)||(scheduleHistory&&fixtureHoldScheduleHistory)||(directory&&fixtureHoldDirectory)||(locationOptions&&fixtureHoldPlaces))pending.add(p);else p.finish();
     });
     const q={select(selected,opts){fields=selected;options=opts||{};return q;},
       order(key,opts={}){orders.push([key,opts]);return q;},limit(n){limit=n;return q;},
@@ -380,6 +384,10 @@ test('B6D schedule directory keeps its geometry and close control while history 
       await overview.getByRole('button',{name:'Edit schedules',exact:true}).click();
       const sheet=page.locator('[data-akatsuki-broadcast-panel] .workspace-schedules .box');
       await sheet.getByRole('heading',{name:'Reminder schedules',exact:true}).waitFor();
+      await sheet.getByText('No device is switched on yet.',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>fixtureReads.some(r=>r.table==='akatsuki_broadcasts'&&!r.settled&&
+        r.filters.some(f=>f[0]==='in'&&f[1]==='state'&&f[2].includes('cancelled')))),false,'closed Archive starts no read');
+      await sheet.locator('summary').filter({hasText:'Archive'}).click();
       await page.waitForFunction(()=>fixtureReads.some(r=>r.table==='akatsuki_broadcasts'&&!r.settled&&
         r.filters.some(f=>f[0]==='in'&&f[1]==='state'&&f[2].includes('cancelled'))));
       const before=await sheet.boundingBox();
@@ -389,7 +397,6 @@ test('B6D schedule directory keeps its geometry and close control while history 
       const after=await sheet.boundingBox();
       assert(after&&Math.abs(after.y-before.y)<=2&&Math.abs(after.height-before.height)<=2,
         'late archive/settings reads do not move or resize the sheet');
-      await sheet.locator('summary').filter({hasText:'Archive'}).click();
       await sheet.getByText('Completed archive 30',{exact:true}).waitFor({state:'attached'});
       assert(await sheet.evaluate(e=>e.scrollHeight>e.clientHeight),'expanded history scrolls internally');
       await sheet.evaluate(e=>{e.scrollTop=e.scrollHeight;});
@@ -409,5 +416,94 @@ test('B6D schedule directory keeps its geometry and close control while history 
       assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
       await context.close();
     }
+  }finally{await browser.close();}
+});
+
+
+// Deterministic latency test: the old directory gated navigation on sequential
+// reads; the new shell and editor must work even while those reads are held.
+test('B6D-F2 directory and time editor stay usable during pending reads; place failures retry without losing draft',{timeout:60000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    for(const width of [390,820,1200]){
+      const {context,page,errors,transports}=await fixturePage(browser,width);
+      const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+      const start=await page.evaluate(()=>fixtureReads.length);
+      await page.evaluate(()=>{fixtureHoldDirectory=true;fixtureHoldPlaces=true;});
+      await overview.getByRole('button',{name:'Edit schedules',exact:true}).click();
+      const box=page.locator('[data-akatsuki-broadcast-panel] .box');
+      await box.getByRole('button',{name:/^General/}).waitFor();
+      await page.waitForFunction(n=>fixtureReads.slice(n).some(r=>r.fields.includes('snoozes')&&!r.settled),start);
+      await box.getByText('No device is switched on yet.',{exact:true}).waitFor();
+      const initial=await page.evaluate(n=>fixtureReads.slice(n),start);
+      assert.equal(initial.some(r=>r.table==='akatsuki_task_events'||r.table==='akatsuki_task_conditions'||r.table==='akatsuki_broadcast_rules'||r.table==='akatsuki_places'||r.table==='akatsuki_areas'),false,'root does not fetch collapsed or irrelevant sections');
+      await box.getByRole('button',{name:/^General/}).click();
+      await box.getByRole('button',{name:'+ New reminder',exact:true}).waitFor();
+      await page.waitForFunction(n=>fixtureReads.slice(n).some(r=>r.table==='akatsuki_task_conditions'&&r.filters.some(f=>f[1]==='user_id')),start);
+      await box.getByRole('button',{name:'+ New reminder',exact:true}).click();
+      await box.getByLabel('Title',{exact:true}).fill('Draft retained');
+      await box.getByRole('button',{name:'In 10 min',exact:true}).click();
+      await box.getByRole('button',{name:'Save reminder',exact:true}).waitFor();
+      const beforePlaces=await page.evaluate(()=>fixtureReads.length);
+      await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
+      await box.getByLabel('When',{exact:true}).selectOption('presence');
+      await page.waitForFunction(n=>['akatsuki_places','akatsuki_areas'].every(table=>fixtureReads.slice(n).some(r=>r.table===table&&!r.settled)),beforePlaces);
+      await box.getByRole('button',{name:'Save reminder',exact:true}).click();
+      await box.getByText('Load your place options before saving this location reminder.',{exact:true}).waitFor();
+      await page.evaluate(()=>{fixtureFailPlaces=true;fixtureHoldPlaces=false;fixtureHoldDirectory=false;fixtureRelease();});
+      await box.getByRole('button',{name:'Retry places',exact:true}).waitFor();
+      assert.equal(await box.getByLabel('Title',{exact:true}).inputValue(),'Draft retained');
+      await page.evaluate(()=>fixtureFailPlaces=false);
+      await box.getByRole('button',{name:'Retry places',exact:true}).click();
+      await box.getByLabel('Place',{exact:true}).locator('option').filter({hasText:'Home owner-a'}).waitFor({state:'attached'});
+      assert.equal(await box.getByLabel('Place',{exact:true}).inputValue(),'p:home');
+      await box.getByRole('button',{name:'Close',exact:true}).click();
+      assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+      assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
+      await context.close();
+    }
+  }finally{await browser.close();}
+});
+
+test('B6D-F2 location cache stays inside the current account window; history is loaded once per expansion session',{timeout:60000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    const {context,page,errors,transports}=await fixturePage(browser);
+    const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+    const box=page.locator('[data-akatsuki-broadcast-panel] .box');
+    await overview.getByRole('button',{name:'Edit schedules',exact:true}).click();
+    const activity=box.locator('summary').filter({hasText:'Activity history'});
+    const start=await page.evaluate(()=>fixtureReads.length);
+    await activity.click();await box.getByText('No activity recorded yet. History starts with this update.',{exact:true}).waitFor();
+    await activity.click();await activity.click();
+    assert.equal(await page.evaluate(n=>fixtureReads.slice(n).filter(r=>r.table==='akatsuki_task_events').length,start),1);
+    await box.getByRole('button',{name:/^General/}).click();
+    await box.getByText('Arrival rule owner-a',{exact:true}).waitFor();
+    const cached=await page.evaluate(()=>fixtureReads.length);
+    await box.getByRole('button',{name:'+ New reminder',exact:true}).click();
+    await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
+    await box.getByLabel('When',{exact:true}).selectOption('presence');
+    await box.getByLabel('Place',{exact:true}).locator('option').filter({hasText:'Home owner-a'}).waitFor({state:'attached'});
+    assert.equal(await page.evaluate(n=>fixtureReads.slice(n).filter(r=>['akatsuki_places','akatsuki_areas'].includes(r.table)).length,cached),0,'catalog reused in same open window');
+    await box.getByRole('button',{name:'Close',exact:true}).click();
+    await page.evaluate(()=>{fixtureHoldPlaces=true;fixtureIgnoreAbort=true;});
+    await overview.getByRole('button',{name:'New reminder (General)',exact:true}).click();
+    await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
+    await box.getByLabel('When',{exact:true}).selectOption('presence');
+    await page.waitForFunction(()=>fixtureReads.some(r=>r.table==='akatsuki_places'&&r.owner==='owner-a'&&!r.settled));
+    await page.evaluate(()=>fixtureSwitch('owner-b'));
+    await overview.getByText('Other account — next occurrence',{exact:true}).waitFor();
+    await overview.getByRole('button',{name:'New reminder (General)',exact:true}).click();
+    await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
+    await box.getByLabel('When',{exact:true}).selectOption('presence');
+    await page.waitForFunction(()=>fixtureReads.some(r=>r.table==='akatsuki_places'&&r.owner==='owner-b'&&!r.settled));
+    await page.evaluate(()=>fixtureRelease('owner-a'));
+    assert.equal(await box.getByLabel('Place',{exact:true}).locator('option').filter({hasText:'Home owner-a'}).count(),0);
+    await page.evaluate(()=>{fixtureHoldPlaces=false;fixtureRelease();});
+    await box.getByLabel('Place',{exact:true}).locator('option').filter({hasText:'Home owner-b'}).waitFor({state:'attached'});
+    assert.equal(await box.getByLabel('Place',{exact:true}).locator('option').filter({hasText:'Home owner-a'}).count(),0);
+    assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
+    assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
+    await context.close();
   }finally{await browser.close();}
 });
