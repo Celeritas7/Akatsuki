@@ -486,14 +486,15 @@ test('B6D-F2 location cache stays inside the current account window; history is 
     await box.getByLabel('Place',{exact:true}).locator('option').filter({hasText:'Home owner-a'}).waitFor({state:'attached'});
     assert.equal(await page.evaluate(n=>fixtureReads.slice(n).filter(r=>['akatsuki_places','akatsuki_areas'].includes(r.table)).length,cached),0,'catalog reused in same open window');
     await box.getByRole('button',{name:'Close',exact:true}).click();
+    assert.equal(await box.count(),0,'closing retires the previous editor');
     await page.evaluate(()=>{fixtureHoldPlaces=true;fixtureIgnoreAbort=true;});
-    await overview.getByRole('button',{name:'New reminder (General)',exact:true}).click();
+    await overview.getByRole('button',{name:'＋ New reminder (General)',exact:true}).click();
     await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
     await box.getByLabel('When',{exact:true}).selectOption('presence');
     await page.waitForFunction(()=>fixtureReads.some(r=>r.table==='akatsuki_places'&&r.owner==='owner-a'&&!r.settled));
     await page.evaluate(()=>fixtureSwitch('owner-b'));
     await overview.getByText('Other account — next occurrence',{exact:true}).waitFor();
-    await overview.getByRole('button',{name:'New reminder (General)',exact:true}).click();
+    await overview.getByRole('button',{name:'＋ New reminder (General)',exact:true}).click();
     await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
     await box.getByLabel('When',{exact:true}).selectOption('presence');
     await page.waitForFunction(()=>fixtureReads.some(r=>r.table==='akatsuki_places'&&r.owner==='owner-b'&&!r.settled));
