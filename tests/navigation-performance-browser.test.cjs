@@ -37,7 +37,8 @@ function installClient(){
           display_title:'Reminder for '+captured,status:'scheduled',next_show_at:'2090-01-01T12:00:00Z'}]:
           table==='akatsuki_broadcasts'?[{id:'occurrence-'+captured,user_id:captured,task_id:'task-'+captured,
             title:'Reminder for '+captured,body:'',category:'general',repeat_days:0,state:'scheduled',
-            due_at:'2090-01-01T12:00:00Z',show_at:'2090-01-01T12:00:00Z'}]:[];
+            due_at:'2090-01-01T12:00:00Z',show_at:'2090-01-01T12:00:00Z'}]:
+          table==='akatsuki_apps'?Array.from({length:8},(_,i)=>({user_id:captured,id:'fixture-app-'+i,name:'Fixture hub card '+(i+1),role:'app',pattern:'stream',clock_trust:'trigger',deletes:'soft',session:'jwt',writes:'record',address_shape:'fixture/'+i,clock_field:'updated_at',reach:'fixture',owned_paths:['record'],payload_map:{id:'id'},backup:'fixture',emits:[],accepts:[],private_fields:[],flags:[]})):[];
         const rows=candidates.filter(row=>filters.every(([method,key,value])=>
           method==='eq'?row[key]===value:method==='in'?value.includes(row[key]):true));
         const p={kind,finish(){
@@ -108,6 +109,45 @@ test('UX1 actual runtime stays navigable during slow/offline reads at desktop, p
       assert.equal(await page.evaluate(()=>fixtureReads.filter(r=>r.table==='akatsuki_broadcasts'&&r.head).length),1);
       assert.deepEqual(await page.evaluate(()=>fixtureWrites),[],'section changes never dispatch writes');
 
+      // B6D-F3: verify actual layout while a long Hub is loading and after it grows.
+      if(width<900){
+        const main=page.locator('.aka-app-shell > main');
+        const bar=async()=>nav.evaluate(el=>{
+          const r=el.getBoundingClientRect(),vp=window.visualViewport;
+          const visibleBottom=vp?vp.offsetTop+vp.height:innerHeight;
+          return {top:r.top,bottom:r.bottom,viewportBottom:visibleBottom,height:r.height,
+            hit:[...el.querySelectorAll('button')].every(b=>{const s=b.getBoundingClientRect();return b.contains(document.elementFromPoint(s.left+s.width/2,s.top+s.height/2));}),
+            pageY:window.scrollY};
+        });
+        const checkBar=async label=>{
+          const g=await bar();
+          assert(g.height>=56&&g.top>=0&&Math.abs(g.bottom-g.viewportBottom)<=2&&g.hit&&g.pageY<=2,
+            label+' '+JSON.stringify(g));return g;
+        };
+        await choose('Hub');await heading('The hub').waitFor();
+        const before=await checkBar('Hub while reads are held');
+        await page.evaluate(()=>fixtureRelease('hub'));
+        await page.getByText('Fixture hub card 8',{exact:true}).waitFor();
+        const after=await checkBar('Hub after account-owned cards load');
+        assert(Math.abs(before.top-after.top)<=2,'late Hub data cannot move the navigation row');
+        const dimensions=await main.evaluate(el=>({height:el.clientHeight,content:el.scrollHeight}));
+        assert(dimensions.content>dimensions.height+100,'long Hub must scroll inside the content row');
+        await main.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+        assert(await main.evaluate(el=>el.scrollTop>100),'Hub reaches its lower content without scrolling the document');
+        await checkBar('Hub scrolled to bottom');
+        await page.setViewportSize({width,height:height-130});
+        await page.waitForFunction(()=>{const r=document.querySelector('.aka-mobile-nav').getBoundingClientRect();return Math.abs(r.bottom-(visualViewport?.height||innerHeight))<=2;});
+        await checkBar('Hub after viewport shrinks');
+        await choose('Today');await heading('Today').waitFor();
+        await checkBar('Today after leaving scrolled Hub');
+        assert.equal(await main.evaluate(el=>el.scrollTop),0,'explicit tab selection returns to top');
+        await choose('Hub');await heading('The hub').waitFor();
+        await checkBar('Hub reopened in smaller viewport');
+        await page.setViewportSize({width,height});
+        await page.waitForFunction(()=>{const r=document.querySelector('.aka-mobile-nav').getBoundingClientRect();return Math.abs(r.bottom-(visualViewport?.height||innerHeight))<=2;});
+        await checkBar('Hub after viewport restores');
+        await choose('Today');await heading('Today').waitFor();
+      }
       await page.evaluate(()=>fixtureRelease('reminders'));
       await summary.getByText('Reminder for owner-a',{exact:true}).waitFor();
       // Navigation revalidates even recent results so a source-app action is
