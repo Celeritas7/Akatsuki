@@ -670,7 +670,7 @@
         if (sourceTask || folderId !== 'general' || (editing.id && editing.kind !== 'arrival')) when.querySelector('option[value=arrive]').remove();
         if (editing.kind === 'arrival') { when.value = 'arrive'; }
         if (condition) when.value = ({time:'window',presence:'presence',arrival:'arrival_window'})[condition.mode];
-        const lwhen = el('label', null, 'When'); lwhen.appendChild(when);
+        const lwhen = el('label', null, 'When'); when.setAttribute('aria-label','When'); lwhen.appendChild(when);
         const pl = el('select'), md = el('select');
         [['daily_first', 'First arrival of each day'], ['once', 'Next arrival only']].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; md.appendChild(o); });
         // hub switch: only hubs that have places; remembered on this device; Japan first by default
@@ -718,9 +718,9 @@
           }
         };
         locationRetry.onclick=loadPlaces;
-        const lhb = el('label', null, 'Hub'); lhb.appendChild(hb);
-        const lpl = el('label', null, 'Place'); lpl.appendChild(pl);
-        const lmd = el('label', null, 'Arrival frequency'); lmd.appendChild(md);
+        const lhb = el('label', null, 'Hub'); hb.setAttribute('aria-label','Hub'); lhb.appendChild(hb);
+        const lpl = el('label', null, 'Place'); pl.setAttribute('aria-label','Place'); lpl.appendChild(pl);
+        const lmd = el('label', null, 'Arrival frequency'); md.setAttribute('aria-label','Arrival frequency'); lmd.appendChild(md);
         const fromTime=el('input');fromTime.type='time';fromTime.value=condition?.window_start?.slice(0,5)||'18:00';
         const toTime=el('input');toTime.type='time';toTime.value=condition?.window_end?.slice(0,5)||'22:00';
         const fromLabel=el('label',null,'Window starts');fromLabel.appendChild(fromTime);
