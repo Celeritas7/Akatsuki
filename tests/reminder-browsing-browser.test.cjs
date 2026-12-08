@@ -12,6 +12,11 @@ function installClient(){
   window.fixtureReads=[];window.fixtureWrites=[];window.fixturePermissionRequests=0;
   window.fixtureHold=false;window.fixtureFail=false;window.fixtureIgnoreAbort=false;
   window.fixtureHoldScheduleHistory=false;window.fixtureHoldDirectory=false;window.fixtureHoldPlaces=false;window.fixtureFailPlaces=false;
+  // Opt-in for the native reminder reliability case only. This models the
+  // existing R064 owner/request-key contract; it is not a hosted SQL test.
+  const created=new Map();
+  window.fixtureCreated=()=>[...created.values()];
+  window.fixtureNativeCreate=false;window.fixtureLoseCreateAck=false;
   if(window.Notification)Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>{
     fixturePermissionRequests++;return 'denied';
   }});
@@ -53,6 +58,10 @@ function installClient(){
       new Date(Date.parse('2026-12-07T02:00:00Z')-i*60000).toISOString(),i%2?'chatak':'wf');
     done('yesterday','Yesterday completed review','2026-12-06T03:00:00Z');
     done('older','Older completed review','2026-11-01T03:00:00Z');
+    for(const record of created.values()){
+      if(record.task.user_id!==account)continue;
+      status.push(record.task);occurrences.push(record.occurrence);
+    }
     return {akatsuki_task_status:status,akatsuki_broadcasts:occurrences,
       akatsuki_broadcast_rules:[{id:'rule-'+account,user_id:account,place_id:'home',area_id:null,title:'Arrival rule '+account,body:'',mode:'once',state:'active',fired_count:0}],
       akatsuki_places:[{id:'home',user_id:account,label:'Home '+account,lat:35,lng:139,retired_at:null,ord:1}],
@@ -78,6 +87,22 @@ function installClient(){
     signOut:async()=>{fixtureSwitch(null);return {};}
   },rpc:async(name,args)=>{
     if(name!=='akatsuki_broadcast_feed')fixtureWrites.push({method:'rpc',name,args});
+    if(name==='akatsuki_broadcast_create'&&fixtureNativeCreate){
+      if(!navigator.onLine||!owner||!args.p_request_id)return {data:null,error:{message:'Fixture create unavailable'}};
+      const key=owner+'|'+args.p_request_id;
+      if(!created.has(key)){
+        const id='native-'+args.p_request_id,taskId=id+'-task';
+        created.set(key,{
+          task:{id:taskId,user_id:owner,source_app:'akatsuki',source_task_id:'legacy-broadcast:'+id,
+            source_url:null,display_title:args.p_title,status:'scheduled',occurrence_id:id,next_show_at:args.p_due_at},
+          occurrence:{id,user_id:owner,task_id:taskId,title:args.p_title,body:args.p_body,
+            category:args.p_category,repeat_days:args.p_repeat_days,state:'scheduled',
+            due_at:args.p_due_at,show_at:args.p_due_at,timezone:args.p_timezone,rule_id:null,updated_at:args.p_due_at}
+        });
+      }
+      if(fixtureLoseCreateAck){fixtureLoseCreateAck=false;return {data:null,error:{message:'Fixture lost save acknowledgement'}};}
+      return {data:created.get(key).occurrence.id,error:null};
+    }
     return {data:[],error:null};
   },from(table){
     const account=owner,filters=[],orders=[];let fields='',options={},limit=null,range=null,signal;
@@ -506,5 +531,80 @@ test('B6D-F2 location cache stays inside the current account window; history is 
     assert.deepEqual(await page.evaluate(()=>fixtureWrites),[]);
     assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
     await context.close();
+  }finally{await browser.close();}
+});
+
+
+// Native Akatsuki creation (not a linked Weekly Focus form). The running
+// application sees actual browser connectivity events; all backend calls
+// remain intercepted. The existing same-key retry contract is modelled
+// by the fixture above, not verified against a live server.
+test('Reminder reliability: native draft survives disconnection, explicit reconnect save and lost acknowledgement retry',{timeout:90000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    for(const width of [390,820,1200]){
+      const {context,page,title,errors,transports}=await fixturePage(browser,width);
+      try{
+        const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+        const box=page.locator('[data-akatsuki-broadcast-panel] .box');
+        const field=name=>box.getByLabel(name,{exact:true});
+        const save=box.getByRole('button',{name:'Save reminder',exact:true});
+        const draft='Native reconnect fixture';
+        const writes=()=>page.evaluate(()=>fixtureWrites);
+        const values=async()=>Promise.all(['Title','Message','Date','Time','Repeat'].map(name=>field(name).inputValue()));
+        await page.evaluate(()=>{fixtureNativeCreate=true;fixtureLoseCreateAck=true;});
+        await overview.getByRole('button',{name:'New reminder (General)'}).click();
+        await box.getByRole('heading',{name:'Set reminder',exact:true}).waitFor();
+        await field('Title').fill(draft);
+        await box.getByRole('button',{name:'In 1 hour',exact:true}).click();
+        await field('Repeat').selectOption('7');
+        await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
+        await field('Message').fill('Preserve this synthetic draft');
+        const initial=await values();
+        assert.equal(initial[0],draft);
+        assert.equal(initial[1],'Preserve this synthetic draft');
+        assert.equal(initial[4],'7');
+        assert.deepEqual(await writes(),[]);
+        await context.setOffline(true);
+        await page.waitForFunction(()=>navigator.onLine===false);
+        await save.click();
+        await box.getByText('Offline — reconnect before saving. Your reminder draft is retained.',{exact:true}).waitFor();
+        assert.deepEqual(await values(),initial);
+        assert.deepEqual(await writes(),[],'offline Save does not dispatch an RPC');
+        assert.deepEqual(await page.evaluate(()=>fixtureCreated()),[]);
+        await context.setOffline(false);
+        await page.waitForFunction(()=>navigator.onLine===true);
+        await overview.getByText('Weekly review — next occurrence',{exact:true}).waitFor({state:'attached'});
+        assert.deepEqual(await values(),initial);
+        assert.deepEqual(await writes(),[],'reconnection does not replay a save');
+        await save.click();
+        await box.getByText('Fixture lost save acknowledgement',{exact:true}).waitFor();
+        assert.deepEqual(await values(),initial,'failed acknowledgement retains every entered field');
+        assert.equal(await save.isEnabled(),true);
+        const first=await writes();
+        assert.equal(first.length,1);
+        assert.equal(first[0].name,'akatsuki_broadcast_create');
+        assert.ok(first[0].args.p_request_id);
+        assert.equal(first[0].args.p_title,draft);
+        assert.equal(first[0].args.p_body,initial[1]);
+        assert.equal(first[0].args.p_repeat_days,7);
+        assert.equal(first[0].args.p_category,'general');
+        assert.equal(first[0].args.p_due_at,new Date(initial[2]+'T'+initial[3]+':00+09:00').toISOString());
+        assert.equal((await page.evaluate(()=>fixtureCreated())).length,1);
+        await save.click();
+        await box.getByRole('heading',{name:'Reminder saved',exact:true}).waitFor();
+        assert.deepEqual(await writes(),[first[0],first[0]],'explicit retry reuses the complete original request');
+        const records=await page.evaluate(()=>fixtureCreated());
+        assert.equal(records.length,1,'fixture has one task and one occurrence for the request');
+        assert.equal(records[0].task.occurrence_id,records[0].occurrence.id);
+        assert.equal(records[0].task.user_id,'owner-a');
+        await box.getByRole('button',{name:'Close',exact:true}).click();
+        await overview.getByRole('button',{name:'Open Upcoming reminders',exact:true}).click();
+        await title(draft).waitFor();
+        assert.equal(await title(draft).count(),1);
+        assert.deepEqual(await writes(),[first[0],first[0]]);
+        assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
+      }finally{await context.close();}
+    }
   }finally{await browser.close();}
 });
