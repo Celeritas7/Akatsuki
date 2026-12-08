@@ -781,6 +781,29 @@
         const addMsg=el('div','msg');addMsg.setAttribute('role','status');addMsg.setAttribute('aria-live','polite');
         const add=el('button','primary',saveLabel);add.type='button';
         let locked=[];
+        // The R064 create RPC returns the original row for a repeated request
+        // ID, even if the retry payload changed. Track dispatched native timed
+        // creates within this one editor; never rotate the key or replay on reconnect.
+        let nativeTimedAttempted=false;
+        async function confirmNativeTimedRetry(id,args,current){
+          const unavailable=()=>Error('Reminder save could not be verified. Your draft is retained. Reconnect and retry, or close and review your reminders.');
+          if(typeof id!=='string'||!id||!current()||navigator.onLine===false)throw unavailable();
+          let row;
+          try{
+            row=await workspaceReads(current,read=>read(supabase.from('akatsuki_broadcasts')
+              .select('id,user_id,request_id,title,body,due_at,category,repeat_days,timezone,state')
+              .eq('user_id',opts.owner).eq('request_id',args.p_request_id).eq('id',id).maybeSingle()));
+          }catch(e){throw unavailable();}
+          if(!current()||navigator.onLine===false||!row||row.id!==id||
+            row.user_id!==opts.owner||row.request_id!==args.p_request_id)throw unavailable();
+          // Match the existing R058 btrim(text) and nullif(body,'') contract.
+          const trimSpaces=v=>String(v??'').replace(/^ +| +$/g,'');
+          if(row.title!==trimSpaces(args.p_title)||row.body!==(trimSpaces(args.p_body)||null)||
+            !sameTime(row.due_at,args.p_due_at)||row.category!==args.p_category||
+            row.repeat_days!==args.p_repeat_days||row.timezone!==args.p_timezone||row.state!=='scheduled'){
+            throw Error('An earlier save exists with different details or state. Your draft is retained. Close and review that reminder before creating another.');
+          }
+        }
         const beginSave=()=>{
           locked=[...box.querySelectorAll('button,input,textarea,select')].filter(control=>!control.disabled);
           locked.forEach(control=>control.disabled=true);add.textContent='Saving…';
@@ -791,6 +814,13 @@
           if(!current()||add.disabled)return;
           if(workspace&&navigator.onLine===false){addMsg.textContent='Offline — reconnect before saving. Your reminder draft is retained.';return;}
           addMsg.className = 'msg'; addMsg.textContent = '';
+          // A different scheduling mode can bypass or reuse the original timed
+          // request key under a different contract. Do not dispatch that mutation
+          // while a prior timed save has not been reconciled.
+          if(workspace&&nativeTimedAttempted&&when.value!=='time'){
+            addMsg.textContent='An earlier timed save is not confirmed. Restore At a time to retry, or close and review your reminders before changing the schedule type.';
+            return;
+          }
           if (!t.value.trim()) { addMsg.textContent = 'Give it a title.'; return; }
           if(workspace&&needsPlace()&&locationState!=='ready'){addMsg.textContent='Load your place options before saving this location reminder.';return;}
           if (when.value === 'arrive') {
@@ -833,7 +863,15 @@
               ({error} = await supabase.rpc('akatsuki_broadcast_rule_to_time', {p_id:editing.id,p_title:t.value,p_body:b.value,p_due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_app:app}));
             } else if (editing.id) {
               ({error} = await supabase.rpc('akatsuki_broadcast_manage', {p_id:editing.id,p_action:'edit',p_title:t.value,p_body:b.value,p_due_at:w.value === localInput(new Date(editing.due_at)) ? editing.due_at : new Date(w.value).toISOString(),p_repeat_days:interval}));
-            } else ({ error } = await supabase.rpc('akatsuki_broadcast_create', { p_title: t.value, p_body: b.value || null, p_due_at: new Date(w.value).toISOString(), p_app: app, p_category: category.value, p_repeat_days: interval, p_timezone: zone, p_request_id: requestId }));
+            } else {
+              const args={p_title:t.value,p_body:b.value||null,p_due_at:new Date(w.value).toISOString(),p_app:app,p_category:category.value,p_repeat_days:interval,p_timezone:zone,p_request_id:requestId};
+              const retryNative=workspace&&nativeTimedAttempted;
+              if(workspace)nativeTimedAttempted=true;
+              const result=await supabase.rpc('akatsuki_broadcast_create',args);
+              if(!current())return;
+              error=result.error;
+              if(!error&&retryNative)await confirmNativeTimedRetry(result.data,args,current);
+            }
           } catch (e) { error = e; }
           if(!current())return;
           endSave();
