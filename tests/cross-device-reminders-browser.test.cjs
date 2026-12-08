@@ -144,12 +144,12 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     const add=sheet(mobile).getByRole('button',{name:'Add task',exact:true});
     await add.waitFor();assert.equal(await sheet(mobile).getByLabel('Title',{exact:true}).inputValue(),'Check price: Cross-device soap');
     await fit(mobile);
-    // An actual browser offline event, with an explicit synthetic transport
-    // failure before dispatch. The user's form stays open and no queue replays.
+    // An actual browser offline event, rejected by the shared panel before
+    // transport dispatch. The user's form stays open and no queue replays.
     await mobileContext.setOffline(true);await mobile.waitForFunction(()=>!navigator.onLine);
     await add.click();
     try{
-      await sheet(mobile).getByText('Fixture offline — reconnect and retry.',{exact:true}).waitFor({timeout:5000});
+      await sheet(mobile).getByText('Offline — reconnect before saving. Your reminder draft is retained.',{exact:true}).waitFor({timeout:5000});
     }catch(error){
       const observed=await mobile.evaluate(()=>{
         const box=document.querySelector('[data-akatsuki-broadcast-panel]')?.shadowRoot?.querySelector('.box');
@@ -159,14 +159,15 @@ test('T4 Chromium mobile source and desktop hub: offline retry, shared snooze/Do
     }
     assert.equal(saves().length,0);assert.equal(await add.isEnabled(),true);
     assert.equal(await sheet(mobile).getByLabel('Title',{exact:true}).inputValue(),'Check price: Cross-device soap');
-    const offlineKey=await mobile.evaluate(()=>window.fixtureAttempts.find(a=>a.name==='akatsuki_app_task_save').args.p_request_id);
+    assert.equal(await mobile.evaluate(()=>window.fixtureAttempts.filter(a=>a.name==='akatsuki_app_task_save').length),0,'offline preflight must not bind an uncertain save');
     await mobileContext.setOffline(false);await mobile.waitForFunction(()=>navigator.onLine);
     assert.equal(saves().length,0);
     fixture.loseAck();await add.click();
-    await sheet(mobile).getByText('Fixture acknowledgement lost',{exact:true}).waitFor();
+    await sheet(mobile).getByText(/^Fixture acknowledgement lost\.?.*Save not confirmed\./).waitFor();
     assert.equal(saves().length,1);assert.equal(fixture.occurrences.length,1);
+    const submittedKey=saves()[0].args.p_request_id;
     await add.click();await sheet(mobile).waitFor({state:'hidden'});
-    assert.equal(saves().length,2);assert(saves().every(c=>c.args.p_request_id===offlineKey));
+    assert.equal(saves().length,2);assert(saves().every(c=>c.args.p_request_id===submittedKey));
     assert.equal(fixture.occurrences.length,1);
     const original=fixture.occurrences[0],id=original.id;
     assert.equal(saves()[0].args.p_source_task_id,'product:t4-product');
