@@ -810,9 +810,44 @@
           addMsg.className='msg';addMsg.textContent='Saving reminder…';box.setAttribute('aria-busy','true');
         };
         const endSave=()=>{locked.forEach(control=>control.disabled=false);locked=[];add.textContent=saveLabel;addMsg.textContent='';box.removeAttribute('aria-busy');};
+        // RR4 reconciles native timed retries with a saved-row read. The other
+        // save contracts still need an exact endpoint/payload binding after a
+        // lost acknowledgement; changing modes must not bypass that binding.
+        let pendingSave=null,savedSummary='';
+        const rejectedSave=error=>{
+          const code=typeof error?.code==='string'?error.code:'';
+          // These returned SQL errors abort the RPC transaction. AK102 is the
+          // reminder creator's input rejection (R058/R017). Connection errors,
+          // unknown codes and 40003 (completion unknown) remain uncertain.
+          return /^(22|23)[0-9A-Z]{3}$/.test(code)||['P0001','AK102','42501','40001','40P01'].includes(code);
+        };
+        const reconcileSave=()=> 'The previous save is not confirmed. '+(pendingSave?.retryable?
+          'Restore its original details to retry, or copy this draft before you close and refresh to check your reminders.':
+          'Copy this draft before you close and refresh to check your reminders. Check the earlier result before creating another reminder.');
+        const uncertainSave=error=>Error((error?.message||String(error))+' '+(pendingSave?.retryable?
+          'Save not confirmed. Retry without changing these details, or copy this draft before you close and refresh to check your reminders.':
+          'Save not confirmed. Copy this draft before you close and refresh to check whether it was saved before trying again.'));
+        async function saveRpc(name,args,retryable=true){
+          const signature=JSON.stringify([name,args]),wasUncertain=!!pendingSave;
+          if(pendingSave&&(!pendingSave.retryable||pendingSave.signature!==signature))throw Error(reconcileSave());
+          const attempt=pendingSave||{signature,retryable,summary:summary.textContent};
+          // Validation and owner/revision checks happen before this point.
+          pendingSave=attempt;
+          let result;
+          try{result=await supabase.rpc(name,args);}catch(error){throw uncertainSave(error);}
+          if(!result||typeof result!=='object'||!Object.hasOwn(result,'error'))throw uncertainSave(Error('Save response could not be verified.'));
+          if(result.error){
+            // A later rejection cannot establish whether an earlier call
+            // committed. Only a definite first rejection releases the draft.
+            if(!wasUncertain&&rejectedSave(result.error)){pendingSave=null;return result;}
+            throw uncertainSave(result.error);
+          }
+          savedSummary=attempt.summary;
+          return result;
+        }
         add.onclick = async () => {
           if(!current()||add.disabled)return;
-          if(workspace&&navigator.onLine===false){addMsg.textContent='Offline — reconnect before saving. Your reminder draft is retained.';return;}
+          if(navigator.onLine===false){addMsg.textContent='Offline — reconnect before saving. Your reminder draft is retained.';return;}
           addMsg.className = 'msg'; addMsg.textContent = '';
           // A different scheduling mode can bypass or reuse the original timed
           // request key under a different contract. Do not dispatch that mutation
@@ -833,13 +868,13 @@
               if(!current())return;
               const args = { p_place_id: isArea ? null : id, p_area_id: isArea ? id : null, p_title: t.value, p_body: b.value || null, p_mode: md.value };
               r = editing.kind === 'arrival'
-                ? await supabase.rpc('akatsuki_broadcast_rule_edit', {...args, p_id: editing.id})
-                : await supabase.rpc('akatsuki_broadcast_rule_add', {...args, p_app: app});
+                ? await saveRpc('akatsuki_broadcast_rule_edit', {...args, p_id: editing.id})
+                : await saveRpc('akatsuki_broadcast_rule_add', {...args, p_app: app},false);
             } catch (error) { r = {error}; }
             if(!current())return;
             endSave();
             if (r.error) { addMsg.textContent = r.error.message; return; }
-            if(workspace&&compact)savedConfirmation(box,summary.textContent);else navigate(folderId); return;
+            if(workspace&&compact)savedConfirmation(box,savedSummary);else navigate(folderId); return;
           }
           if (!w.value || Number.isNaN(new Date(w.value).getTime())) { addMsg.textContent = 'Choose a date and time.'; return; }
           if ((!editing.id || editing.kind === 'arrival') && new Date(w.value).getTime() < Date.now() - 60e3) { addMsg.textContent = 'That time has already passed — check the date.'; return; }
@@ -857,27 +892,32 @@
               if (combined && when.value!=='window' && !pl.value) throw new Error('Choose a place.');
               const c=combined?{mode:({window:'time',presence:'presence',arrival_window:'arrival'})[when.value],window_start:fromTime.value,window_end:toTime.value,weekdays:selectedDays,place_id:when.value!=='window'&&pl.value.startsWith('p:')?pl.value.slice(2):null,area_id:when.value!=='window'&&pl.value.startsWith('a:')?pl.value.slice(2):null}:null;
               if(sourceTask) {
-                ({error}=await supabase.rpc('akatsuki_app_task_save',{p_source_app:app,p_source_task_id:sourceTask.sourceTaskId,p_task_type:sourceTask.type||'other',p_source_url:sourceTask.url||null,p_title:t.value,p_body:b.value,p_due_at:editing.due_at&&w.value===localInput(new Date(editing.due_at))?editing.due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_category:folderId,p_request_id:requestId,p_conditions:c,p_expected_id:editing.id||null}));
-              } else ({error}=await supabase.rpc('akatsuki_conditioned_save',{p_id:editing.kind==='arrival'?null:editing.id||null,p_arrival_id:editing.kind==='arrival'?editing.id:null,p_title:t.value,p_body:b.value,p_due_at:editing.due_at&&w.value===localInput(new Date(editing.due_at))?editing.due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_category:folderId,p_app:app,p_request_id:requestId,p_conditions:c}));
+                ({error}=await saveRpc('akatsuki_app_task_save',{p_source_app:app,p_source_task_id:sourceTask.sourceTaskId,p_task_type:sourceTask.type||'other',p_source_url:sourceTask.url||null,p_title:t.value,p_body:b.value,p_due_at:editing.due_at&&w.value===localInput(new Date(editing.due_at))?editing.due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_category:folderId,p_request_id:requestId,p_conditions:c,p_expected_id:editing.id||null}));
+              } else ({error}=await saveRpc('akatsuki_conditioned_save',{p_id:editing.kind==='arrival'?null:editing.id||null,p_arrival_id:editing.kind==='arrival'?editing.id:null,p_title:t.value,p_body:b.value,p_due_at:editing.due_at&&w.value===localInput(new Date(editing.due_at))?editing.due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_category:folderId,p_app:app,p_request_id:requestId,p_conditions:c}));
             } else if (editing.kind === 'arrival') {
-              ({error} = await supabase.rpc('akatsuki_broadcast_rule_to_time', {p_id:editing.id,p_title:t.value,p_body:b.value,p_due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_app:app}));
+              ({error} = await saveRpc('akatsuki_broadcast_rule_to_time', {p_id:editing.id,p_title:t.value,p_body:b.value,p_due_at:new Date(w.value).toISOString(),p_repeat_days:interval,p_timezone:zone,p_app:app}));
             } else if (editing.id) {
-              ({error} = await supabase.rpc('akatsuki_broadcast_manage', {p_id:editing.id,p_action:'edit',p_title:t.value,p_body:b.value,p_due_at:w.value === localInput(new Date(editing.due_at)) ? editing.due_at : new Date(w.value).toISOString(),p_repeat_days:interval}));
+              ({error} = await saveRpc('akatsuki_broadcast_manage', {p_id:editing.id,p_action:'edit',p_title:t.value,p_body:b.value,p_due_at:w.value === localInput(new Date(editing.due_at)) ? editing.due_at : new Date(w.value).toISOString(),p_repeat_days:interval}));
             } else {
               const args={p_title:t.value,p_body:b.value||null,p_due_at:new Date(w.value).toISOString(),p_app:app,p_category:category.value,p_repeat_days:interval,p_timezone:zone,p_request_id:requestId};
+              // Do not set RR4's native-mode latch for a blocked transition:
+              // the original conditioned/arrival draft must remain retryable.
+              if(workspace&&pendingSave)throw Error(reconcileSave());
               const retryNative=workspace&&nativeTimedAttempted;
               if(workspace)nativeTimedAttempted=true;
-              const result=await supabase.rpc('akatsuki_broadcast_create',args);
+              const submittedSummary=summary.textContent;
+              const result=workspace?await supabase.rpc('akatsuki_broadcast_create',args):await saveRpc('akatsuki_broadcast_create',args);
               if(!current())return;
               error=result.error;
               if(!error&&retryNative)await confirmNativeTimedRetry(result.data,args,current);
+              if(!error&&workspace)savedSummary=submittedSummary;
             }
           } catch (e) { error = e; }
           if(!current())return;
           endSave();
           if (error) { addMsg.textContent = error.message||String(error); return; }
           if(compact) {
-            savedConfirmation(box,summary.textContent,!!sourceTask);
+            savedConfirmation(box,savedSummary,!!sourceTask);
           } else if(sourceTask) { close(); opts.onSaved?.(); } else navigate(folderId);
         };
         const saveBar=el('div','save-bar');saveBar.append(add,addMsg);

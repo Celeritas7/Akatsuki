@@ -206,7 +206,7 @@ test('SEC3 corrected four-app transitions and shared owner state: mirror identit
     // A B-owned recurring template is a new identity, not A's saved reminder.
     await costEditor.open(natives[B].recurring);const offline=await editor(ew,'Add task');
     const prior=saves().length;isOnline.cost=false;offline.click();
-    await until(()=>panel(ew)?.textContent.includes('live connection'),'offline no-store guard');
+    await until(()=>panel(ew)?.textContent.includes('Offline — reconnect before saving. Your reminder draft is retained.'),'offline no-store guard');
     assert.equal(saves().length,prior);isOnline.cost=true;await sleep(30);assert.equal(saves().length,prior);
     await save(ew,'Add task');assert.equal(saves().at(-1).owner,B);
     assert.notEqual((await Tasks(f.client(A,'check'),'cost').get('recurring:same-id')).occurrence_id,(await Tasks(f.client(B,'check'),'cost').get('recurring:same-id')).occurrence_id);
