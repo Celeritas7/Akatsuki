@@ -17,6 +17,7 @@ function installClient(){
   const created=new Map();
   window.fixtureCreated=()=>[...created.values()];
   window.fixtureNativeCreate=false;window.fixtureLoseCreateAck=false;
+  window.fixtureRejectCreate=false;window.fixtureFailNativeReadback=false;
   if(window.Notification)Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>{
     fixturePermissionRequests++;return 'denied';
   }});
@@ -89,13 +90,15 @@ function installClient(){
     if(name!=='akatsuki_broadcast_feed')fixtureWrites.push({method:'rpc',name,args});
     if(name==='akatsuki_broadcast_create'&&fixtureNativeCreate){
       if(!navigator.onLine||!owner||!args.p_request_id)return {data:null,error:{message:'Fixture create unavailable'}};
+      if(fixtureRejectCreate){fixtureRejectCreate=false;return {data:null,error:{message:'Fixture rejected before commit'}};}
       const key=owner+'|'+args.p_request_id;
       if(!created.has(key)){
         const id='native-'+args.p_request_id,taskId=id+'-task';
+        const trimSpaces=v=>String(v??'').replace(/^ +| +$/g,'');
         created.set(key,{
           task:{id:taskId,user_id:owner,source_app:'akatsuki',source_task_id:'legacy-broadcast:'+id,
-            source_url:null,display_title:args.p_title,status:'scheduled',occurrence_id:id,next_show_at:args.p_due_at},
-          occurrence:{id,user_id:owner,task_id:taskId,title:args.p_title,body:args.p_body,
+            source_url:null,display_title:trimSpaces(args.p_title),status:'scheduled',occurrence_id:id,next_show_at:args.p_due_at},
+          occurrence:{id,user_id:owner,task_id:taskId,request_id:args.p_request_id,title:trimSpaces(args.p_title),body:trimSpaces(args.p_body)||null,
             category:args.p_category,repeat_days:args.p_repeat_days,state:'scheduled',
             due_at:args.p_due_at,show_at:args.p_due_at,timezone:args.p_timezone,rule_id:null,updated_at:args.p_due_at}
         });
@@ -113,6 +116,8 @@ function installClient(){
         head:!!options.head,aborted:false,settled:false};fixtureReads.push(entry);
       const p={owner:account,finish(){
         if(entry.settled)return;entry.settled=true;pending.delete(p);signal?.removeEventListener('abort',abort);
+        if(table==='akatsuki_broadcasts'&&fields.includes('request_id')&&(fixtureFailNativeReadback||!navigator.onLine))
+          return resolve({data:null,error:{message:'Fixture readback unavailable'},count:null});
         if((['akatsuki_places','akatsuki_areas'].includes(table)&&fields.includes('retired_at')&&fixtureFailPlaces)||(isList&&(fixtureFail||!navigator.onLine)))return resolve({data:null,error:{message:'Fixture network unavailable'},count:null});
         let rows=(dataFor(account)[table]||[]).filter(row=>filters.every(([method,key,operand,extra])=>{
           const actual=value(row,key),comparison=cmp(actual,operand);
@@ -606,5 +611,102 @@ test('Reminder reliability: native draft survives disconnection, explicit reconn
         assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
       }finally{await context.close();}
     }
+  }finally{await browser.close();}
+});
+
+
+// RR4: same-key replay returns the first saved record, not a write of the
+// edited payload. The browser must not claim the edited draft was saved.
+test('RR4 timed reminder retry reconciles exact saved details, retains a changed draft and blocks cross-mode replay',{timeout:60000},async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  try{
+    const {context,page,title,errors,transports}=await fixturePage(browser,390);
+    try{
+      const overview=page.getByRole('region',{name:'Reminder overview',exact:true});
+      const box=page.locator('[data-akatsuki-broadcast-panel] .box');
+      const field=name=>box.getByLabel(name,{exact:true});
+      const save=box.getByRole('button',{name:'Save reminder',exact:true});
+      const writes=()=>page.evaluate(()=>fixtureWrites);
+      const records=()=>page.evaluate(()=>fixtureCreated());
+      const open=async()=>{
+        await overview.getByRole('button',{name:'New reminder (General)'}).click();
+        await box.getByRole('heading',{name:'Set reminder',exact:true}).waitFor();
+        await box.locator('summary').filter({hasText:'Message and advanced scheduling'}).click();
+        await box.getByRole('button',{name:'In 1 hour',exact:true}).click();
+      };
+      await page.evaluate(()=>{fixtureNativeCreate=true;fixtureLoseCreateAck=true;});
+      await open();
+      await field('Title').fill(' Original synthetic reminder ');
+      await field('Message').fill(' Original detail ');
+      await field('Repeat').selectOption('7');
+      await save.click();
+      await box.getByText('Fixture lost save acknowledgement',{exact:true}).waitFor();
+      const first=(await writes())[0],before=await records();
+      assert.equal(before.length,1);
+      await field('Title').fill('Edited synthetic reminder');
+      await field('Message').fill('Edited detail');
+      await box.getByRole('button',{name:'In 3 hours',exact:true}).click();
+      await field('Repeat').selectOption('1');
+      const draft=await Promise.all(['Title','Message','Date','Time','Repeat'].map(n=>field(n).inputValue()));
+      await save.click();
+      await box.getByText('An earlier save exists with different details or state. Your draft is retained. Close and review that reminder before creating another.',{exact:true}).waitFor();
+      assert.equal(await box.getByRole('heading',{name:'Reminder saved',exact:true}).count(),0);
+      assert.deepEqual(await Promise.all(['Title','Message','Date','Time','Repeat'].map(n=>field(n).inputValue())),draft);
+      assert.equal(await save.isEnabled(),true);
+      const attempts=await writes();
+      assert.equal(attempts.length,2);
+      assert.equal(attempts[1].args.p_request_id,first.args.p_request_id);
+      assert.notEqual(attempts[1].args.p_title,first.args.p_title);
+      assert.deepEqual(await records(),before,'retry did not overwrite or duplicate the original');
+      const reads=await page.evaluate(()=>fixtureReads.filter(r=>r.fields.includes('request_id')));
+      assert(reads.some(r=>r.table==='akatsuki_broadcasts'&&
+        [['user_id','owner-a'],['request_id',first.args.p_request_id],['id',before[0].occurrence.id]]
+          .every(([key,value])=>r.filters.some(f=>f[0]==='eq'&&f[1]===key&&f[2]===value))));
+      await field('When').selectOption('window');
+      await save.click();
+      await box.getByText('An earlier timed save is not confirmed. Restore At a time to retry, or close and review your reminders before changing the schedule type.',{exact:true}).waitFor();
+      assert.deepEqual(await writes(),attempts,'switching mode cannot dispatch a different write');
+      await field('When').selectOption('time');
+      await field('Title').fill(first.args.p_title);
+      await field('Message').fill(first.args.p_body);
+      await box.getByRole('button',{name:'In 1 hour',exact:true}).click();
+      await field('Repeat').selectOption('7');
+      await page.evaluate(()=>fixtureFailNativeReadback=true);
+      await save.click();
+      await box.getByText('Reminder save could not be verified. Your draft is retained. Reconnect and retry, or close and review your reminders.',{exact:true}).waitFor();
+      assert.equal(await field('Title').inputValue(),first.args.p_title);
+      assert.equal(await save.isEnabled(),true);
+      assert.deepEqual(await records(),before);
+      await page.evaluate(()=>fixtureFailNativeReadback=false);
+      await save.click();
+      await box.getByRole('heading',{name:'Reminder saved',exact:true}).waitFor();
+      assert.deepEqual((await writes()).slice(2),[first,first]);
+      assert.deepEqual(await records(),before);
+      await box.getByRole('button',{name:'Close',exact:true}).click();
+
+      // A first attempt that definitely did not create anything can still be
+      // corrected in the open form and retried under the original key.
+      await page.evaluate(()=>fixtureRejectCreate=true);
+      await open();
+      await field('Title').fill('Rejected synthetic draft');
+      await save.click();
+      await box.getByText('Fixture rejected before commit',{exact:true}).waitFor();
+      await field('Title').fill('Corrected synthetic draft');
+      await save.click();
+      await box.getByRole('heading',{name:'Reminder saved',exact:true}).waitFor();
+      const all=await writes();
+      assert.equal(all.length,6);
+      assert.equal(all[4].args.p_request_id,all[5].args.p_request_id);
+      assert.notEqual(all[4].args.p_request_id,first.args.p_request_id);
+      assert.equal((await records()).length,2);
+      assert.equal((await records())[1].occurrence.title,'Corrected synthetic draft');
+      await box.getByRole('button',{name:'Close',exact:true}).click();
+      await overview.getByRole('button',{name:'Open Upcoming reminders',exact:true}).click();
+      await title('Original synthetic reminder').waitFor();
+      await title('Corrected synthetic draft').waitFor();
+      assert.equal(await title('Original synthetic reminder').count(),1);
+      assert.equal(await title('Edited synthetic reminder').count(),0);
+      assert.deepEqual(transports,[]);assert.deepEqual(errors,[]);
+    }finally{await context.close();}
   }finally{await browser.close();}
 });
