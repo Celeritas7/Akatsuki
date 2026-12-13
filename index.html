@@ -36,6 +36,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   <script src="js/akatsuki-broadcast-panel.js"></script>
   <script src="js/akatsuki-contract-registry.js"></script>
   <script src="js/akatsuki-contracts-view.js"></script>
+  <script src="js/akatsuki-app-tree.js"></script>
   <script src="js/akatsuki-today.js"></script>
   <script src="js/akatsuki-reminders.js"></script>
   <title>Akatsuki</title>
@@ -76,6 +77,26 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     .aka-contract-field {font:inherit;color:var(--text-primary);background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:10px;padding:10px 12px;min-height:44px;min-width:0;width:100%;box-sizing:border-box;}
     .aka-contract-spec {white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;padding:10px;background:var(--bg-primary);border-radius:10px;font-size:.8rem;}
     .aka-contract-note {font-size:.9rem;color:var(--text-secondary);line-height:1.5;}
+    .aka-tree {display:flex;flex-direction:column;gap:12px;padding-left:14px;border-left:2px solid rgba(249,115,22,.45);}
+    .aka-tree-root {font-weight:600;color:#fdba74;margin-left:-14px;}
+    .aka-tree-group {display:flex;flex-direction:column;gap:8px;min-width:0;}
+    .aka-tree-head {margin:0;font-size:.8rem;letter-spacing:1px;text-transform:uppercase;color:var(--text-secondary);font-weight:600;}
+    .aka-tree-app {display:flex;flex-direction:column;gap:8px;min-width:0;}
+    .aka-tree-row {font:inherit;color:var(--text-primary);background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:12px;min-height:44px;padding:10px 12px;cursor:pointer;text-align:left;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;width:100%;box-sizing:border-box;min-width:0;}
+    .aka-tree-row[aria-expanded="true"] {border-color:rgba(249,115,22,.55);}
+    .aka-tree-row:focus-visible {outline:2px solid #fb923c;outline-offset:2px;}
+    .aka-tree-name {font-weight:600;overflow-wrap:anywhere;}
+    .aka-tree-tags {display:flex;flex-wrap:wrap;gap:6px;}
+    .aka-tree-tag {font-size:.75rem;padding:2px 8px;border-radius:999px;border:1px solid var(--border-color);color:var(--text-secondary);white-space:nowrap;}
+    .aka-tree-tag.pending {color:#fbbf24;border-color:rgba(251,191,36,.6);}
+    .aka-tree-tag.five {color:#fdba74;border-color:rgba(249,115,22,.55);}
+    .aka-tree-meta {flex-basis:100%;font-size:.8rem;color:var(--text-secondary);overflow-wrap:anywhere;}
+    .aka-tree-detail {display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--bg-primary);border:1px solid var(--border-color);min-width:0;}
+    .aka-tree-seg {display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+    .aka-tree-seg .aka-contract-note {flex-basis:100%;}
+    .aka-tree-order {margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;}
+    .aka-tree-order-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border-radius:12px;background:var(--bg-secondary);border:1px solid var(--border-color);min-width:0;}
+    .aka-tree-pos {font-weight:700;color:#fdba74;min-width:1.6em;}
     .aka-app-shell { position:relative; z-index:1; display:flex; min-height:100vh; align-items:stretch; }
     /* B6D-F3: the phone/tablet content scrolls inside the visible viewport.
        Hub growth and browser toolbar resizing must not move the tab bar. */
@@ -1194,6 +1215,101 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           <x-import component-from-global-scope="ScripturaDesignSystem_72b484.StatChip" value="{{ healthCount }}" label="open health findings" tone="neutral" hint-size="auto,40px"></x-import>
         </div>
 
+        <section id="app-tree" aria-label="App tree" class="aka-contract-card" style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap">
+            <h2 style="margin:0">🌳 App tree</h2>
+            <span class="aka-contract-note">{{ treeSummary }}</span>
+          </div>
+          <p style="margin:0">Akatsuki is the root. Every app hangs off it and shares data only through its contract. You set each app's status and priority here; Weekly Focus is read, never changed.</p>
+          <div role="status" aria-live="polite" class="aka-contract-note" style="color:{{ treeStatusColor }}">{{ treeStatusText }}</div>
+          <sc-if value="{{ treeCanRetry }}" hint-placeholder-val="{{ false }}">
+            <div><button type="button" class="aka-action" onClick="{{ treeRetry }}">Try again</button></div>
+          </sc-if>
+          <sc-if value="{{ treeReady }}" hint-placeholder-val="{{ false }}">
+            <nav aria-label="App tree views" style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="aka-nav-btn" aria-pressed="{{ treeTabTree }}" onClick="{{ showTreeTab }}">Tree</button>
+              <button type="button" class="aka-nav-btn" aria-pressed="{{ treeTabOrder }}" onClick="{{ showOrderTab }}">Build order</button>
+            </nav>
+            <sc-if value="{{ treeTabTree }}" hint-placeholder-val="{{ true }}">
+              <div class="aka-tree">
+                <div class="aka-tree-root"><span aria-hidden="true">⬢</span> Akatsuki · hub</div>
+                <sc-for list="{{ treeGroups }}" as="g" hint-placeholder-count="3">
+                  <div role="group" aria-label="{{ g.label }}" class="aka-tree-group">
+                    <h3 class="aka-tree-head">{{ g.label }} · {{ g.count }}</h3>
+                    <sc-for list="{{ g.apps }}" as="a" hint-placeholder-count="3">
+                      <div class="aka-tree-app">
+                        <button type="button" class="aka-tree-row" aria-expanded="{{ a.expanded }}" onClick="{{ a.toggle }}">
+                          <span class="aka-tree-name">{{ a.name }}</span>
+                          <span class="aka-tree-tags">
+                            <sc-if value="{{ a.pending }}" hint-placeholder-val="{{ false }}"><span class="aka-tree-tag pending">Contract pending</span></sc-if>
+                            <sc-if value="{{ a.hasFive }}" hint-placeholder-val="{{ false }}"><span class="aka-tree-tag five">{{ a.fiveLabel }}</span></sc-if>
+                            <span class="aka-tree-tag">{{ a.priorityTag }}</span>
+                          </span>
+                          <span class="aka-tree-meta">{{ a.meta }}</span>
+                        </button>
+                        <sc-if value="{{ a.expanded }}" hint-placeholder-val="{{ false }}">
+                          <div class="aka-tree-detail" aria-label="{{ a.detailLabel }}" role="region">
+                            <p style="margin:0">{{ a.contractText }}</p>
+                            <div role="group" aria-label="{{ a.statusGroupLabel }}" class="aka-tree-seg">
+                              <span class="aka-contract-note">Status</span>
+                              <sc-for list="{{ a.statusChoices }}" as="c" hint-placeholder-count="4"><button type="button" class="aka-nav-btn" aria-pressed="{{ c.pressed }}" onClick="{{ c.pick }}" disabled="{{ treeBusy }}">{{ c.label }}</button></sc-for>
+                            </div>
+                            <div role="group" aria-label="{{ a.priorityGroupLabel }}" class="aka-tree-seg">
+                              <span class="aka-contract-note">Priority</span>
+                              <sc-for list="{{ a.priorityChoices }}" as="c" hint-placeholder-count="4"><button type="button" class="aka-nav-btn" aria-pressed="{{ c.pressed }}" onClick="{{ c.pick }}" disabled="{{ treeBusy }}">{{ c.label }}</button></sc-for>
+                            </div>
+                            <span class="aka-contract-note">{{ a.priorityNote }}</span>
+                            <label style="display:flex;flex-direction:column;gap:6px;min-width:0">
+                              <span class="aka-contract-note">Weekly Focus app</span>
+                              <select class="aka-contract-field" aria-label="{{ a.pairLabel }}" value="{{ a.pairValue }}" onChange="{{ a.setPair }}" disabled="{{ treeBusy }}">
+                                <sc-for list="{{ a.pairOptions }}" as="o" hint-placeholder-count="3"><option value="{{ o.value }}">{{ o.label }}</option></sc-for>
+                              </select>
+                            </label>
+                            <span class="aka-contract-note">{{ a.pairNote }}</span>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                              <a class="aka-action" href="{{ treeWfUrl }}" target="_blank" rel="noopener" style="text-decoration:none">Open Weekly Focus</a>
+                              <sc-if value="{{ a.canRemove }}" hint-placeholder-val="{{ false }}"><button type="button" class="aka-action" onClick="{{ a.removeIt }}" disabled="{{ treeBusy }}">Remove from tree</button></sc-if>
+                            </div>
+                          </div>
+                        </sc-if>
+                      </div>
+                    </sc-for>
+                  </div>
+                </sc-for>
+                <div class="aka-tree-group">
+                  <h3 class="aka-tree-head">Add an app from Weekly Focus</h3>
+                  <p class="aka-contract-note" style="margin:0">It joins the tree marked Contract pending until it has a Hub card.</p>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                    <select class="aka-contract-field" aria-label="Weekly Focus app to add" value="{{ treeAddPick }}" onChange="{{ setTreeAddPick }}" disabled="{{ treeBusy }}" style="flex:1 1 220px">
+                      <option value="">Choose an app</option>
+                      <sc-for list="{{ treeAddOptions }}" as="o" hint-placeholder-count="3"><option value="{{ o.value }}">{{ o.label }}</option></sc-for>
+                    </select>
+                    <button type="button" class="aka-action" onClick="{{ treeAdd }}" disabled="{{ treeAddDisabled }}">Add to tree</button>
+                  </div>
+                </div>
+                <sc-if value="{{ treeHasServices }}" hint-placeholder-val="{{ false }}">
+                  <p class="aka-contract-note" style="margin:0">Services on the hub: {{ treeServices }}</p>
+                </sc-if>
+              </div>
+            </sc-if>
+            <sc-if value="{{ treeTabOrder }}" hint-placeholder-val="{{ false }}">
+              <p class="aka-contract-note" style="margin:0">Your build order, first at the top. Apps marked Done are left out. Move an app up or down to change it.</p>
+              <ol class="aka-tree-order" aria-label="Build order">
+                <sc-for list="{{ treeOrder }}" as="r" hint-placeholder-count="5">
+                  <li class="aka-tree-order-row">
+                    <span class="aka-tree-pos">{{ r.pos }}</span>
+                    <span style="flex:1 1 160px;min-width:0"><strong>{{ r.name }}</strong><span class="aka-tree-meta" style="display:block">{{ r.meta }}</span></span>
+                    <span style="display:flex;gap:6px">
+                      <button type="button" class="aka-action" aria-label="{{ r.upLabel }}" onClick="{{ r.up }}" disabled="{{ r.upDisabled }}">↑</button>
+                      <button type="button" class="aka-action" aria-label="{{ r.downLabel }}" onClick="{{ r.down }}" disabled="{{ r.downDisabled }}">↓</button>
+                    </span>
+                  </li>
+                </sc-for>
+              </ol>
+            </sc-if>
+          </sc-if>
+        </section>
+
         <div style="display:flex; flex-direction:column; gap:14px">
           <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap">
             <span style="font-size:.75rem; letter-spacing:1.5px; text-transform:uppercase; color:#f97316; font-weight:600">📍 Location · recorded by the hub</span>
@@ -1597,7 +1713,7 @@ class Component extends DCLogic {
     const changed=owner!==this._accountOwner;
     if(changed) {
       this._accountOwner=owner; ++this._accountEpoch;
-      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest;
+      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest; ++this._treeRequest;
       clearTimeout(this._accountQueued); clearTimeout(this._ft);
       if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
       this.locStop(false);
@@ -1606,6 +1722,7 @@ class Component extends DCLogic {
       this.setState({...JSON.parse(JSON.stringify(daily)),session:session||null,
         live:null,apps:null,liveBusy:false,liveOwner:null,liveError:'',
         health:null,healthErr:'',visits:null,visitsErr:'',whereNow:[],places:[],placeClasses:[],
+        tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
         loc:'off',locErr:'',reg:{...this.REG0},compose:false,settingsOpen:false,
         nameOpen:false,nameBusy:false,nameErr:false,nameLabel:'',nameClass:'home',nameMsg:'',
         nameReview:null,namePending:[],nameJournalErr:'',
@@ -1678,6 +1795,7 @@ class Component extends DCLogic {
     const request=++this._hubRequest;
     const current=()=>this.accountCurrent(ticket)&&request===this._hubRequest;
     this.ensureReminderPanel();
+    this.loadTree(); // separate read: a missing tree table never blocks the Hub
     this.setState({liveBusy:true,liveError:''});
     try {
       const [apps,routes,sources,creds]=await Promise.all([
@@ -1704,6 +1822,104 @@ class Component extends DCLogic {
       this.loadHealth();this.loadVisits();
       if(localStorage.getItem('akatsuki_loc_on')!=='0')this.locStart();
     }catch(e){if(current())this.setState({live:null,apps:null,liveOwner:null,liveBusy:false,liveError:'Hub data unavailable. Refresh to try again.'});}
+  }
+  // R075 · App tree. Reads its own tables in its own request, so the Hub never waits on it.
+  _treeRequest = 0;
+  async loadTree() {
+    const ticket=this.accountTicket(),T=window.AkatsukiAppTree;
+    if(!ticket||!this.sb)return;
+    const request=++this._treeRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._treeRequest;
+    if(!T){this.setState({treeStatus:'error',treeMessage:'The app tree did not load. Refresh to try again.'});return;}
+    if(navigator.onLine===false){this.setState({treeStatus:'error',treeMessage:'You are offline. The app tree loads when you are back online.'});return;}
+    this.setState({treeStatus:'loading',treeMessage:''});
+    try {
+      const data=await T.load(this.sb,ticket.owner);
+      if(!current())return;
+      this.setState({tree:data,treeOwner:ticket.owner,treeStatus:'ready',treeMessage:''});
+    } catch(e) {
+      if(!current())return;
+      const c=T.classify(e);
+      this.setState({tree:null,treeOwner:null,treeStatus:c.status,treeMessage:c.message});
+    }
+  }
+  async treeWrite(work,notice) {
+    const ticket=this.accountTicket(),T=window.AkatsukiAppTree;
+    if(!this.accountCurrent(ticket)||!this.sb||!T||this.state.treeBusy)return;
+    this.setState({treeBusy:true,treeNotice:''});
+    try {
+      await work(T,ticket.owner);
+      if(!this.accountCurrent(ticket))return;
+      this.setState({treeBusy:false,treeNotice:notice});
+      await this.loadTree();
+    } catch(e) {
+      if(!this.accountCurrent(ticket))return;
+      const taken=String(e&&e.code||'')==='23505';
+      const c=T.classify(e);
+      this.setState({treeBusy:false,treeNotice:taken?'Not saved: that Weekly Focus app is already paired with another app.':c.status==='error'&&!/account/.test(c.message)?'Not saved. Check your connection and try again.':'Not saved. '+c.message});
+    }
+  }
+  treeSave(rows,field,notice) { return this.treeWrite((T,owner)=>T.save(this.sb,owner,rows,field),notice); }
+  treeVals(isHub,account,liveData) {
+    const S=this.state,T=window.AkatsukiAppTree;
+    if(!isHub)return {treeTabTree:false,treeTabOrder:false,treeReady:false,treeGroups:[],treeOrder:[],treeAddOptions:[]};
+    const mine=!!account&&S.treeOwner===account.owner&&!!S.tree&&!!T;
+    const model=mine?T.build({hubApps:liveData?liveData.apps:[],plans:S.tree.plans,wf:S.tree.wf}):null;
+    const busy=!!S.treeBusy;
+    const waiting=S.treeStatus==='loading'&&!model;
+    let statusText='',statusColor='var(--text-secondary)';
+    if(!account)statusText=this.cfg()?'Sign in to see your app tree.':'The app tree appears once Akatsuki is connected to Supabase.';
+    else if(waiting)statusText='Loading your app tree…';
+    else if(!model&&S.treeMessage){statusText=S.treeMessage;statusColor=S.treeStatus==='unavailable'?'#fbbf24':'#f87171';}
+    else if(busy)statusText='Saving…';
+    else if(S.treeNotice){statusText=S.treeNotice;statusColor=/^Not saved/.test(S.treeNotice)?'#f87171':'var(--text-secondary)';}
+    const vals={treeReady:!!model,treeBusy:busy,treeStatusText:statusText,treeStatusColor:statusColor,
+      treeCanRetry:!!account&&!model&&['error','unavailable'].includes(S.treeStatus),treeRetry:()=>this.loadTree(),
+      treeTabTree:!!model&&S.treeTab!=='order',treeTabOrder:!!model&&S.treeTab==='order',
+      showTreeTab:()=>this.setState({treeTab:'tree'}),showOrderTab:()=>this.setState({treeTab:'order'}),
+      treeWfUrl:T?T.WF_URL:'#',treeSummary:'',treeGroups:[],treeOrder:[],treeAddOptions:[],treeAddPick:S.treeAddPick||'',
+      setTreeAddPick:e=>this.setState({treeAddPick:e.target.value}),treeAddDisabled:true,treeAdd:()=>{},treeHasServices:false,treeServices:''};
+    if(!model)return vals;
+    const c=model.counts;
+    vals.treeSummary=`${c.ongoing} of ${c.total} apps ongoing · ${c.pending} contract pending`+(c.unset?` · ${c.unset} without a status`:'');
+    const taken=new Map(model.apps.filter(a=>a.wfItemId).map(a=>[a.wfItemId,a.key]));
+    const row=a=>({app_key:a.key,name:a.name});
+    const tasks=a=>a.wfItemId?`${a.open} open · ${a.done} done · ${a.lastLabel}`:a.lastLabel;
+    const prLabel=a=>a.priority?T.PRIORITY_LABEL[a.priority]+(a.priorityFrom==='wf'?' (Weekly Focus)':''):'No priority';
+    vals.treeGroups=model.groups.map(g=>({label:g.label,count:g.apps.length,apps:g.apps.map(a=>{
+      const expanded=S.treeOpen===a.key;
+      const out={key:a.key,name:a.name,expanded,pending:!a.contract,hasFive:!!a.five,fiveLabel:a.five?'★ Five #'+a.five:'',
+        priorityTag:prLabel(a),meta:tasks(a),toggle:()=>this.setState(s=>({treeOpen:s.treeOpen===a.key?'':a.key,treeNotice:''})),
+        detailLabel:a.name+' settings',statusGroupLabel:'Status of '+a.name,priorityGroupLabel:'Priority of '+a.name,pairLabel:'Weekly Focus app for '+a.name};
+      if(!expanded)return out;
+      out.contractText=a.contract?'Contract signed: this app has a card on the Hub and shares data through it.':'Contract pending: every app signs a contract with Akatsuki, even one that shares no data. File a card on the Hub to sign it.';
+      out.statusChoices=T.STATUS.map(([k,label])=>({label,pressed:a.status===k,pick:()=>{if(a.status!==k)this.treeSave([{...row(a),status:k}],'status',`${a.name} is now ${label}.`);}}));
+      out.priorityChoices=[...T.PRIORITY.map(([k,label])=>({label,pressed:a.priorityFrom==='hub'&&a.priority===k,
+        pick:()=>this.treeSave([{...row(a),priority:k}],'priority',`${a.name} priority is now ${label}.`)})),
+        {label:'Use Weekly Focus',pressed:a.priorityFrom!=='hub',pick:()=>{if(a.priorityFrom==='hub')this.treeSave([{...row(a),priority:null}],'priority',`${a.name} now follows its Weekly Focus priority.`);}}];
+      out.priorityNote=a.priorityFrom==='hub'?'Set here in the Hub. Weekly Focus keeps its own priority.':a.priorityFrom==='wf'?'Shown from Weekly Focus until you set one here.':'No priority in Weekly Focus or here yet.';
+      out.pairValue=a.wfItemId||'-';
+      out.pairOptions=[{value:'-',label:'Not paired'},...model.wfItems.filter(w=>!taken.has(w.item_id)||taken.get(w.item_id)===a.key).map(w=>({value:w.item_id,label:w.name}))];
+      out.setPair=e=>{const v=e.target.value;if(v===out.pairValue)return;
+        this.treeSave([{...row(a),wf_item_id:v==='-'?'':v}],'wf_item_id',v==='-'?`${a.name} is no longer paired with Weekly Focus.`:`${a.name} is paired with ${(model.wfItems.find(w=>w.item_id===v)||{}).name||'that app'} in Weekly Focus.`);};
+      out.pairNote=a.pairing==='auto'?'Matched by name. Choose another app to change it.':a.pairing==='stored'?(a.pairMissing?'The paired app is no longer in Weekly Focus.':'Paired by you.'):'Pair it to show its Weekly Focus tasks here.';
+      out.canRemove=a.removable;
+      out.removeIt=()=>this.treeWrite((T,owner)=>T.remove(this.sb,owner,a.key),`${a.name} was removed from the tree.`);
+      return out;
+    })}));
+    const order=model.order;
+    vals.treeOrder=order.map((a,i)=>({pos:i+1,name:a.name,
+      meta:[a.status?T.STATUS_LABEL[a.status]:'Status not set',prLabel(a),a.contract?'':'Contract pending',a.five?'Five #'+a.five:'',tasks(a)].filter(Boolean).join(' · '),
+      upLabel:'Move '+a.name+' up',downLabel:'Move '+a.name+' down',upDisabled:busy||i===0,downDisabled:busy||i===order.length-1,
+      up:()=>this.treeSave(T.reorder(order,a.key,-1),'rank',`${a.name} moved up to ${i}.`),
+      down:()=>this.treeSave(T.reorder(order,a.key,1),'rank',`${a.name} moved down to ${i+2}.`)}));
+    vals.treeAddOptions=model.addable.map(w=>({value:w.item_id,label:w.name}));
+    const pick=model.addable.find(w=>w.item_id===S.treeAddPick);
+    vals.treeAddDisabled=busy||!pick;
+    vals.treeAdd=()=>{if(!pick)return;this.setState({treeAddPick:''});
+      this.treeSave([{app_key:T.wfKey(pick.item_id),name:pick.name,wf_item_id:pick.item_id}],'add',`${pick.name} was added to the tree as Contract pending.`);};
+    vals.treeHasServices=model.services.length>0;vals.treeServices=model.services.join(' · ');
+    return vals;
   }
   _todayRequest = 0;
   _todayOwner = null;
@@ -2814,6 +3030,7 @@ class Component extends DCLogic {
     dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencySnapshot:null,dependencyFocus:'',dependencyChecks:[],dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
     healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:'',
     activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:'',
+    tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeTab:'tree',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -3372,8 +3589,9 @@ class Component extends DCLogic {
       }))
     };
 
+    const treeVals=this.treeVals(isHub,account,liveData);
     return {
-      ...locVals, ...nameVals,
+      ...locVals, ...nameVals, ...treeVals,
       isHub,isToday,isReminders,isContracts,showReminderWorkspace:isToday||isReminders,showLegacyHeader:isHub||isDaily,
       showDailyTabs:mobile&&isDaily,
       currentToday:current(isToday),currentReminders:current(isReminders),currentDaily:current(isDaily),
