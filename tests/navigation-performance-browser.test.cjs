@@ -129,7 +129,8 @@ test('UX1 actual runtime stays navigable during slow/offline reads at desktop, p
         await page.evaluate(()=>fixtureRelease('hub'));
         // The App tree also lists every hub app by name, so wait for the
         // registry card itself, outside the tree.
-        await page.locator('xpath=//span[normalize-space()="Fixture hub card 8"][not(ancestor::*[@id="app-tree"])]').waitFor();
+        await page.getByText('Fixture hub card 8',{exact:true})
+          .and(page.locator('xpath=//*[not(ancestor-or-self::*[@id="app-tree"])]')).waitFor();
         const after=await checkBar('Hub after account-owned cards load');
         assert(Math.abs(before.top-after.top)<=2,'late Hub data cannot move the navigation row');
         const dimensions=await main.evaluate(el=>({height:el.clientHeight,content:el.scrollHeight}));
