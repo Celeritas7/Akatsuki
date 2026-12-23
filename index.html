@@ -37,6 +37,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   <script src="js/akatsuki-contract-registry.js"></script>
   <script src="js/akatsuki-contracts-view.js"></script>
   <script src="js/akatsuki-app-tree.js"></script>
+  <script src="js/akatsuki-shop-prompt.js"></script>
   <script src="js/akatsuki-today.js"></script>
   <script src="js/akatsuki-reminders.js"></script>
   <title>Akatsuki</title>
@@ -1610,6 +1611,37 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
         <div style="display:flex; flex-direction:column; gap:8px"><span style="font-size:.72rem; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-muted); font-weight:600">Account</span><div style="display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:12px; background:var(--bg-card); border:1px solid var(--border-color)"><span style="width:8px; height:8px; flex:none; border-radius:50%; background: {{ liveColor }}; box-shadow:0 0 10px {{ liveColor }}"></span><span style="font-size:.9rem; overflow-wrap:anywhere; min-width:0">{{ accountLine }}</span></div></div>
         <div style="display:flex; flex-direction:column; gap:8px"><span style="font-size:.72rem; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-muted); font-weight:600">Atmosphere</span><x-import component-from-global-scope="ScripturaDesignSystem_72b484.SegmentedControl" options="{{ atmoOptions }}" value="{{ atmoValue }}" on-change="{{ setAtmo }}" accent="review" hint-size="auto,44px"></x-import></div>
         <sc-if value="{{ showSignOut }}" hint-placeholder-val="{{ false }}">
+          <section aria-label="Shop prompts" style="display:flex; flex-direction:column; gap:10px">
+            <span style="font-size:.72rem; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-muted); font-weight:600">Shop prompts</span>
+            <span class="aka-contract-note">After a stay of a few minutes, your phone gets “Shopped here? Add it to Cost”. It uses the stays the hub already records, with no extra GPS.</span>
+            <sc-if value="{{ shopShowForm }}" hint-placeholder-val="{{ false }}">
+              <div role="group" aria-label="Shop prompts on or off" style="display:flex; gap:8px; flex-wrap:wrap">
+                <button type="button" class="aka-nav-btn" aria-pressed="{{ shopOn }}" onClick="{{ shopSetOn }}" disabled="{{ shopBusy }}">On</button>
+                <button type="button" class="aka-nav-btn" aria-pressed="{{ shopOff }}" onClick="{{ shopSetOff }}" disabled="{{ shopBusy }}">Off</button>
+              </div>
+              <label style="display:flex; flex-direction:column; gap:6px"><span class="aka-contract-note">Minimum stay (minutes)</span><input class="aka-contract-field" aria-label="Minimum stay in minutes" type="number" inputmode="numeric" min="1" max="120" step="1" value="{{ shopMinutes }}" onChange="{{ shopSetMinutes }}" disabled="{{ shopBusy }}"></label>
+              <div style="display:flex; flex-direction:column; gap:6px">
+                <button type="button" class="aka-nav-btn" aria-pressed="{{ shopQuietOn }}" onClick="{{ shopToggleQuiet }}" disabled="{{ shopBusy }}">Quiet hours</button>
+                <sc-if value="{{ shopQuietOn }}" hint-placeholder-val="{{ false }}">
+                  <div style="display:flex; gap:8px; flex-wrap:wrap">
+                    <label style="flex:1 1 120px; min-width:0; display:flex; flex-direction:column; gap:6px"><span class="aka-contract-note">From</span><input class="aka-contract-field" aria-label="Quiet hours start" type="time" value="{{ shopQuietStart }}" onChange="{{ shopSetQuietStart }}" disabled="{{ shopBusy }}"></label>
+                    <label style="flex:1 1 120px; min-width:0; display:flex; flex-direction:column; gap:6px"><span class="aka-contract-note">To</span><input class="aka-contract-field" aria-label="Quiet hours end" type="time" value="{{ shopQuietEnd }}" onChange="{{ shopSetQuietEnd }}" disabled="{{ shopBusy }}"></label>
+                  </div>
+                </sc-if>
+              </div>
+              <div role="group" aria-label="Never prompt at these places" style="display:flex; flex-direction:column; gap:6px">
+                <span class="aka-contract-note">Never prompt at</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap">
+                  <sc-for list="{{ shopClasses }}" as="sc" hint-placeholder-count="5"><button type="button" class="aka-nav-btn" aria-pressed="{{ sc.pressed }}" onClick="{{ sc.toggle }}" disabled="{{ shopBusy }}">{{ sc.label }}</button></sc-for>
+                </div>
+              </div>
+              <button type="button" class="aka-action primary" onClick="{{ saveShop }}" disabled="{{ shopSaveDisabled }}">Save shop prompts</button>
+            </sc-if>
+            <sc-if value="{{ shopRetry }}" hint-placeholder-val="{{ false }}"><button type="button" class="aka-action" onClick="{{ reloadShop }}">Try again</button></sc-if>
+            <span role="status" aria-live="polite" class="aka-contract-note">{{ shopMessage }}</span>
+          </section>
+        </sc-if>
+        <sc-if value="{{ showSignOut }}" hint-placeholder-val="{{ false }}">
           <div style="display:flex; flex-direction:column; gap:10px">
             <button type="button" onClick="{{ reloadSettings }}" style="display:flex; align-items:center; justify-content:center; gap:10px; min-height:44px; padding:0 16px; border-radius:12px; font-family:'Outfit', system-ui, sans-serif; font-size:.95rem; font-weight:600; cursor:pointer; background:var(--bg-card); color:var(--text-primary); border:1px solid var(--border-color)">↻ Reload data</button>
             <button type="button" onClick="{{ signOutSettings }}" style="display:flex; align-items:center; justify-content:center; gap:10px; min-height:44px; padding:0 16px; border-radius:12px; font-family:'Outfit', system-ui, sans-serif; font-size:.95rem; font-weight:600; cursor:pointer; background:rgba(239,68,68,.12); color:#fca5a5; border:1px solid rgba(239,68,68,.4)">Sign out</button>
@@ -1713,7 +1745,7 @@ class Component extends DCLogic {
     const changed=owner!==this._accountOwner;
     if(changed) {
       this._accountOwner=owner; ++this._accountEpoch;
-      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest; ++this._treeRequest;
+      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest; ++this._treeRequest; ++this._shopRequest;
       clearTimeout(this._accountQueued); clearTimeout(this._ft);
       if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
       this.locStop(false);
@@ -1723,6 +1755,7 @@ class Component extends DCLogic {
         live:null,apps:null,liveBusy:false,liveOwner:null,liveError:'',
         health:null,healthErr:'',visits:null,visitsErr:'',whereNow:[],places:[],placeClasses:[],
         tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
+        shop:null,shopOwner:null,shopStatus:'idle',shopMsg:'',shopBusy:false,shopDirty:false,
         loc:'off',locErr:'',reg:{...this.REG0},compose:false,settingsOpen:false,
         nameOpen:false,nameBusy:false,nameErr:false,nameLabel:'',nameClass:'home',nameMsg:'',
         nameReview:null,namePending:[],nameJournalErr:'',
@@ -1822,6 +1855,65 @@ class Component extends DCLogic {
       this.loadHealth();this.loadVisits();
       if(localStorage.getItem('akatsuki_loc_on')!=='0')this.locStart();
     }catch(e){if(current())this.setState({live:null,apps:null,liveOwner:null,liveBusy:false,liveError:'Hub data unavailable. Refresh to try again.'});}
+  }
+  // R077 · Shop prompts (Settings). Reads its own row in its own request; a missing table only affects this block.
+  _shopRequest = 0;
+  async loadShop() {
+    const ticket=this.accountTicket(),P=window.AkatsukiShopPrompt;
+    if(!ticket||!this.sb)return;
+    const request=++this._shopRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._shopRequest;
+    if(!P){this.setState({shopStatus:'error',shopMsg:'Shop prompt settings did not load. Refresh to try again.'});return;}
+    this.setState({shopStatus:'loading',shopMsg:'',shopBusy:false});
+    try {
+      const d=await P.load(this.sb,ticket.owner);
+      if(!current())return;
+      this.setState({shop:d,shopOwner:ticket.owner,shopStatus:'ready',shopMsg:'',shopDirty:false});
+    } catch(e) {
+      if(!current())return;
+      const c=P.classify(e);
+      this.setState({shop:null,shopOwner:null,shopStatus:c.status,shopMsg:c.message});
+    }
+  }
+  shopEdit(patch) {
+    const S=this.state;
+    if(!S.shop||S.shopBusy||S.shopOwner!==this.accountTicket()?.owner)return;
+    this.setState({shop:{...S.shop,...patch},shopDirty:true,shopMsg:''});
+  }
+  async shopSave() {
+    const ticket=this.accountTicket(),P=window.AkatsukiShopPrompt,S=this.state;
+    if(!this.accountCurrent(ticket)||!this.sb||!P||!S.shop||S.shopBusy||S.shopOwner!==ticket.owner)return;
+    const request=++this._shopRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._shopRequest;
+    this.setState({shopBusy:true,shopMsg:'Saving…'});
+    try {
+      const d=await P.save(this.sb,ticket.owner,S.shop,S.placeClasses);
+      if(!current())return;
+      this.setState({shop:d,shopBusy:false,shopDirty:false,shopMsg:'Saved. '+P.summary(d)+'.'});
+    } catch(e) {
+      if(!current())return;
+      this.setState({shopBusy:false,shopMsg:P.classify(e).message});
+    }
+  }
+  shopVals(account) {
+    const S=this.state,P=window.AkatsukiShopPrompt;
+    const d=account&&P&&S.shopOwner===account.owner?S.shop:null;
+    const busy=!!S.shopBusy;
+    const known=(S.placeClasses&&S.placeClasses.length?S.placeClasses:P?P.CLASSES.map(c=>c[0]):[]);
+    const label=P?Object.fromEntries(P.CLASSES):{};
+    return {
+      shopShowForm:!!d, shopBusy:busy, shopSaveDisabled:busy||!S.shopDirty,
+      shopOn:!!d&&d.enabled, shopOff:!!d&&!d.enabled,
+      shopSetOn:()=>this.shopEdit({enabled:true}), shopSetOff:()=>this.shopEdit({enabled:false}),
+      shopMinutes:d?String(d.minutes):'', shopSetMinutes:(e)=>this.shopEdit({minutes:parseInt(e.target.value,10)}),
+      shopQuietOn:!!d&&d.quietOn, shopToggleQuiet:()=>d&&this.shopEdit({quietOn:!d.quietOn}),
+      shopQuietStart:d?d.quietStart:'', shopQuietEnd:d?d.quietEnd:'',
+      shopSetQuietStart:(e)=>this.shopEdit({quietStart:e.target.value}), shopSetQuietEnd:(e)=>this.shopEdit({quietEnd:e.target.value}),
+      shopClasses:known.map(c=>({key:c,label:label[c]||c,pressed:!!d&&d.excluded.includes(c),
+        toggle:()=>d&&this.shopEdit({excluded:d.excluded.includes(c)?d.excluded.filter(x=>x!==c):[...d.excluded,c].sort()})})),
+      shopMessage:S.shopStatus==='loading'?'Loading shop prompts…':S.shopMsg||'',
+      shopRetry:S.shopStatus==='error'||S.shopStatus==='unavailable', reloadShop:()=>this.loadShop(), saveShop:()=>this.shopSave()
+    };
   }
   // R075 · App tree. Reads its own tables in its own request, so the Hub never waits on it.
   _treeRequest = 0;
@@ -3031,6 +3123,7 @@ class Component extends DCLogic {
     healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:'',
     activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:'',
     tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeTab:'tree',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
+    shop:null,shopOwner:null,shopStatus:'idle',shopMsg:'',shopBusy:false,shopDirty:false,
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -3589,9 +3682,9 @@ class Component extends DCLogic {
       }))
     };
 
-    const treeVals=this.treeVals(isHub,account,liveData);
+    const treeVals=this.treeVals(isHub,account,liveData), shopVals=this.shopVals(account);
     return {
-      ...locVals, ...nameVals, ...treeVals,
+      ...locVals, ...nameVals, ...treeVals, ...shopVals,
       isHub,isToday,isReminders,isContracts,showReminderWorkspace:isToday||isReminders,showLegacyHeader:isHub||isDaily,
       showDailyTabs:mobile&&isDaily,
       currentToday:current(isToday),currentReminders:current(isReminders),currentDaily:current(isDaily),
@@ -3799,7 +3892,7 @@ class Component extends DCLogic {
       mainPad: mobile ? '16px 16px 24px' : '28px 32px 48px',
       tabChannelColor: S.view === 'channel' ? '#f97316' : '#8888aa', tabBoardColor: S.view === 'board' ? '#f97316' : '#8888aa',
       tabStandingColor: S.view === 'standing' ? '#f97316' : '#8888aa', tabHubColor: S.view === 'hub' ? '#f97316' : '#8888aa', tabSettingsColor: S.settingsOpen ? '#f97316' : '#8888aa',
-      settingsOpen: !!S.settingsOpen, openSettings: () => this.setState({ settingsOpen: true }), closeSettings: () => this.setState({ settingsOpen: false }), stop: (e) => e.stopPropagation(),
+      settingsOpen: !!S.settingsOpen, openSettings: () => { this.setState({ settingsOpen: true }); this.loadShop(); }, closeSettings: () => this.setState({ settingsOpen: false }), stop: (e) => e.stopPropagation(),
       sheetAlign: mobile ? 'flex-end' : 'center', sheetPad: mobile ? '0' : '24px', sheetRadius: mobile ? '20px 20px 0 0' : '20px',
       accountLine: !this.cfg() ? 'Not connected · seeded data (fill js/config.js)' : S.session ? 'Signed in as ' + S.session.user.email : 'Signed out',
       atmoOptions: [{ value: 'whisper', label: 'Whisper' }, { value: 'strong', label: 'Strong' }, { value: 'off', label: 'Off' }], atmoValue: strength, setAtmo: (v) => this.setState({ atmo: v }),

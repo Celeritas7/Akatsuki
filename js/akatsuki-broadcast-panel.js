@@ -13,6 +13,8 @@
 (function () {
   if (window.AkatsukiBroadcastPanel) return;
   const CATEGORIES = { general: 'General', shopping: 'Shopping', cleaning: 'Cleaning', files: 'File Tasks', daily: 'Daily Repetition', expenses: 'Expense Review' };
+  // R077: push-only shop prompts ("Shopped here? Add it to Cost") never appear in folders, Archive or Activity.
+  const SHOP_PROMPT = 'cost.shop_prompt';
   const CSS = `
     :host { all: initial; }
     [hidden] { display: none !important; }
@@ -454,7 +456,7 @@
       const log = el('details', 'task-folder'); log.appendChild(el('summary', null, 'Activity history'));
       const logItems = el('div', 'folder-items');
       if (eventResult.error) logItems.appendChild(el('div','msg',eventResult.error.message));
-      const events = (eventResult.data || []).filter(e => !folderId || (e.details?.category || 'general') === folderId);
+      const events = (eventResult.data || []).filter(e => e.details?.category !== SHOP_PROMPT && (!folderId || (e.details?.category || 'general') === folderId));
       if (!events.length && !eventResult.error) logItems.appendChild(el('div','muted','No activity recorded yet. History starts with this update.'));
       for (const e of events) {
         const item = el('div','item'); const tx = el('div','t');
@@ -508,7 +510,7 @@
           .in('state',['scheduled','paused']).order('show_at'),current),
         folderId?ownedRows(supabase.from('akatsuki_task_conditions').select('*'),current):Promise.resolve([])
       ]),([rows,conditions])=>{
-        const sched=rows.map(row=>({...row,conditions:conditions.find(c=>c.task_id===row.task_id)||null}));
+        const sched=rows.filter(row=>row.category!==SHOP_PROMPT).map(row=>({...row,conditions:conditions.find(c=>c.task_id===row.task_id)||null}));
         if(folderId)appendScheduled(activeSlot,sched,current);
         else for(const [value,count] of folderCounts){
           const entries=sched.filter(r=>(r.category||'general')===value);
@@ -536,7 +538,7 @@
         detail.addEventListener('toggle',()=>{if(detail.open)void load();});
       }
       lazyDetails('Archive',()=>ownedRows(supabase.from('akatsuki_broadcasts').select('id,user_id,title,state,done_at,done_by,due_at,category')
-        .in('state',['done','skipped','cancelled']).order('updated_at',{ascending:false}).limit(100),current),appendArchive);
+        .in('state',['done','skipped','cancelled']).neq('category',SHOP_PROMPT).order('updated_at',{ascending:false}).limit(100),current),appendArchive);
       lazyDetails('Activity history',()=>ownedRows(supabase.from('akatsuki_task_events').select('id,user_id,event_type,happened_at,app,details,task_id')
         .order('happened_at',{ascending:false}).limit(100),current),(slot,data)=>appendActivity(slot,{data}));
       if(!folderId){
@@ -576,7 +578,7 @@
         .in('state', ['scheduled', 'paused']).order('show_at');
       if (!current()) return;
       if (error) { scheduleLoading?.remove();box.appendChild(el('div', 'msg', error.message)); return; }
-      sched = list || [];
+      sched = (list || []).filter(row => row.category !== SHOP_PROMPT);
       const conditionResult = await supabase.from('akatsuki_task_conditions').select('*');
       if (!current()) return;
       if (conditionResult.error) { scheduleLoading?.remove();box.appendChild(el('div','msg',conditionResult.error.message)); return; }
@@ -900,7 +902,7 @@
       if (!current()) return;
       appendRules(box,rules,places,areas,current);
       appendScheduled(box,sched,current);
-      const {data: history, error: historyError} = await supabase.from('akatsuki_broadcasts').select('id,title,state,done_at,done_by,due_at,category').in('state',['done','skipped','cancelled']).order('updated_at',{ascending:false}).limit(100);
+      const {data: history, error: historyError} = await supabase.from('akatsuki_broadcasts').select('id,title,state,done_at,done_by,due_at,category').in('state',['done','skipped','cancelled']).neq('category',SHOP_PROMPT).order('updated_at',{ascending:false}).limit(100);
       if (!current()) return;
       if (historyError) box.appendChild(el('div','msg',historyError.message));
       appendArchive(box,history);

@@ -6,6 +6,8 @@
 //          private key never leaves the server.  Pages read the public half with rpc akatsuki_vapid_public().
 // A tapped notification opens the hub, where the overlay is waiting.  The overlay, not the push, is the record:
 // a push that fails or never arrives still leaves the broadcast covering every app until Done.
+// R077 · shop prompts (category cost.shop_prompt) are the one exception: push only, title "Shopped here? Add it
+// to Cost", and a tap opens the row's link_url (Cost, allow-listed in the database).  They expire after 3 hours.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
@@ -66,6 +68,24 @@ async function deliver(subs: Sub[], message: Record<string, unknown>, validUntil
 const subsOf = async (user_id: string): Promise<Sub[]> =>
   (await sb.from('akatsuki_push_subscriptions').select('id,endpoint,p256dh,auth').eq('user_id', user_id)).data || [];
 
+// R077 · shop prompts ("Shopped here? Add it to Cost").  Push only: the notification opens Cost through the
+// row's link_url, which the database only accepts for the Cost address (allow-list check on the column).
+// Every other broadcast is sent exactly as before.
+const SHOP_PROMPT = 'cost.shop_prompt';
+const SHOP_TITLE = 'Shopped here? Add it to Cost';
+type ShopPrompt = { id: string; category: string; link_url: string; expires_at: string };
+async function shopPrompts(ids: string[]): Promise<Map<string, ShopPrompt>> {
+  const map = new Map<string, ShopPrompt>();
+  if (!ids.length) return map;
+  const { data, error } = await sb.from('akatsuki_broadcasts').select('id,category,link_url,expires_at').in('id', ids).eq('category', SHOP_PROMPT);
+  if (error) { console.warn('[akatsuki-broadcast-push] shop prompt read', error.message); return map; }   // before R077: no column, no prompts
+  for (const r of (data || []) as ShopPrompt[]) if (r.link_url && r.expires_at) map.set(r.id, r);
+  return map;
+}
+function shopMessage(b: { id: string; body?: string | null }, p: ShopPrompt) {
+  return { title: SHOP_TITLE, body: b.body || "You've been here 5 minutes", url: p.link_url, tag: 'ak-shop-' + b.id, broadcast_id: b.id };
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
@@ -76,6 +96,7 @@ Deno.serve(async (req) => {
     const { data: due, error } = await sb.rpc('akatsuki_broadcast_push_claim');
     if (error) return json({ error: error.message }, 500);
     const out: { id: string; note: string }[] = [];
+    const shop = await shopPrompts((due || []).map((b: { id: string }) => b.id));
     for (const b of due || []) {
       const {data: validity, error: validityError} = await sb.rpc('akatsuki_broadcast_push_validity', {p_id: b.id});
       if (validityError || !validity?.eligible) {
@@ -83,10 +104,14 @@ Deno.serve(async (req) => {
         await sb.from('akatsuki_broadcasts').update({pushed_for:null}).eq('id',b.id).eq('pushed_for',b.show_at);
         out.push({id:b.id,note:'conditions no longer eligible'}); continue;
       }
+      const prompt = shop.get(b.id);
+      if (prompt && Date.parse(prompt.expires_at) <= Date.now()) { out.push({ id: b.id, note: 'shop prompt expired before push' }); continue; }
       const subs = await subsOf(b.user_id);
       let note = 'no device switched on for push';
       if (subs.length) {
-        const r = await deliver(subs, { title: '🌑 ' + b.title, body: b.body || 'Due now. Open any app to answer.', url: HUB_URL, tag: 'ak-bc-' + b.id, broadcast_id: b.id }, validity.valid_until);
+        const r = prompt
+          ? await deliver(subs, shopMessage(b, prompt), prompt.expires_at)
+          : await deliver(subs, { title: '🌑 ' + b.title, body: b.body || 'Due now. Open any app to answer.', url: HUB_URL, tag: 'ak-bc-' + b.id, broadcast_id: b.id }, validity.valid_until);
         note = `pushed ${r.ok}/${subs.length}` + (r.errors.length ? ' · ' + r.errors.join('; ') : '');
       }
       await sb.rpc('akatsuki_broadcast_push_note', { p_id: b.id, p_note: note + ' · ' + new Date().toISOString().slice(0, 16) + 'Z' });
