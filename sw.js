@@ -4,7 +4,7 @@ try { importScripts('./js/config.js'); } catch (e) { console.warn('[akatsuki sw]
 const CACHE = 'akatsuki-' + (self.AKATSUKI_BUILD || 'dev');
 const DS = '_ds/scriptura-design-system-72b4840c-4eb9-43ac-b161-8ce4436f9707';
 const SHELL = [
-  './', './index.html', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-place-visit.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js', './js/akatsuki-today.js', './js/akatsuki-reminders.js', './js/akatsuki-contract-registry.js', './js/akatsuki-contracts-view.js', './js/akatsuki-app-tree.js',
+  './', './index.html', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-place-visit.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js', './js/akatsuki-today.js', './js/akatsuki-reminders.js', './js/akatsuki-contract-registry.js', './js/akatsuki-contracts-view.js', './js/akatsuki-app-tree.js', './js/akatsuki-shop-prompt.js',
   DS + '/styles.css', DS + '/_ds_bundle.js', DS + '/tokens/fonts.css', DS + '/tokens/colors.css', DS + '/tokens/typography.css', DS + '/tokens/spacing.css', DS + '/tokens/effects.css',
   './assets/favicon.png', './assets/apple-touch-icon.png', './assets/logo-moon-3a.png', './assets/icon-192.png', './assets/icon-512.png'
 ];
@@ -102,11 +102,19 @@ self.addEventListener('push', e => {
     icon: './assets/icon-192.png', badge: './assets/icon-192.png', data: { url: d.url || './#broadcast' }
   }));
 });
+// R077 · a url outside the hub (a shop prompt's Cost link) opens that url; normal broadcasts keep the hub behaviour.
+function notificationTarget(raw, scope) {
+  let url;
+  try { url = new URL(raw || './#broadcast', scope); } catch (_) { url = new URL('./#broadcast', scope); }
+  if (url.protocol !== 'https:' && url.origin !== new URL(scope).origin) url = new URL('./#broadcast', scope);
+  return { href: url.href, outside: !url.href.startsWith(scope) };
+}
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = new URL((e.notification.data && e.notification.data.url) || './#broadcast', self.registration.scope).href;
+  const target = notificationTarget(e.notification.data && e.notification.data.url, self.registration.scope);
+  if (target.outside) { e.waitUntil(self.clients.openWindow(target.href)); return; }
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const hub = list.find(c => c.url.startsWith(self.registration.scope));
-    return hub ? hub.focus() : self.clients.openWindow(url);
+    return hub ? hub.focus() : self.clients.openWindow(target.href);
   }));
 });
