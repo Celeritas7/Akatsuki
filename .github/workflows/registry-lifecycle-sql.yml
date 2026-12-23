@@ -168,3 +168,7 @@ jobs:
             psql -X -v ON_ERROR_STOP=1 -f tests/contract-registry-b6c-e1.sql
           done
           node tools/verify-registry-release.cjs
+      - name: Speech meter (R086) limits, access rules and 40 requests at once, in its own disposable database
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: bash tests/speech-sql.sh
