@@ -38,6 +38,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
   <script src="js/akatsuki-contracts-view.js"></script>
   <script src="js/akatsuki-app-tree.js"></script>
   <script src="js/akatsuki-shop-prompt.js"></script>
+  <script src="js/akatsuki-speech.js"></script>
   <script src="js/akatsuki-today.js"></script>
   <script src="js/akatsuki-reminders.js"></script>
   <title>Akatsuki</title>
@@ -1469,6 +1470,35 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
           </div>
         </div>
 
+        <section aria-label="Speech" style="display:flex; flex-direction:column; gap:14px">
+          <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap">
+            <span style="font-size:.75rem; letter-spacing:1.5px; text-transform:uppercase; color:#f97316; font-weight:600">🔊 Speech · Azure use this month</span>
+            <span style="font-size:.85rem; color:var(--text-secondary); text-wrap:pretty">Counted by the hub for every app that asks it for speech. {{ speechReset }}</span>
+          </div>
+          <sc-if value="{{ speechHasMsg }}" hint-placeholder-val="{{ false }}">
+            <div role="status" style="padding:12px 16px; border-radius:var(--radius-xl); background:var(--bg-card); border:1px solid var(--border-color); font-size:.9rem; color:var(--text-secondary); overflow-wrap:anywhere">{{ speechMessage }}</div>
+          </sc-if>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px">
+            <sc-for list="{{ speechMeters }}" as="sm" hint-placeholder-count="2">
+              <div role="group" aria-label="{{ sm.name }}" style="display:flex; flex-direction:column; gap:10px; min-width:0; padding:14px 16px; border-radius:var(--radius-xl); background:var(--bg-card); border:1px solid var(--border-color)">
+                <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:.85rem"><strong>{{ sm.name }}</strong><span style="color: {{ sm.color }}; font-weight:600">{{ sm.stateText }}</span></div>
+                <div style="font-size:1.25rem; font-weight:600">{{ sm.left }}</div>
+                <div role="img" aria-label="{{ sm.aria }}" style="height:8px; border-radius:4px; background:var(--border-color); overflow:hidden"><div style="height:100%; width: {{ sm.width }}; background: {{ sm.color }}; border-radius:4px"></div></div>
+                <div style="font-size:.85rem; color:var(--text-secondary)">{{ sm.used }}. {{ sm.note }}</div>
+                <sc-for list="{{ sm.apps }}" as="sa" hint-placeholder-count="5">
+                  <div style="display:flex; flex-direction:column; gap:4px; font-size:.82rem">
+                    <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap"><span>{{ sa.name }}</span><span style="color:var(--text-secondary)">{{ sa.text }}</span></div>
+                    <div style="height:4px; border-radius:2px; background:var(--border-color); overflow:hidden"><div style="height:100%; width: {{ sa.width }}; background: {{ sa.color }}; border-radius:2px"></div></div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-for>
+          </div>
+          <sc-if value="{{ speechRetry }}" hint-placeholder-val="{{ false }}">
+            <button type="button" onClick="{{ reloadSpeech }}" aria-label="Refresh speech use" style="align-self:flex-start; min-height:44px; padding:10px 14px; border-radius:10px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font:inherit; font-size:.85rem; cursor:pointer">Refresh</button>
+          </sc-if>
+        </section>
+
         <div style="display:flex; flex-direction:column; gap:14px">
           <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap">
             <span style="font-size:.75rem; letter-spacing:1.5px; text-transform:uppercase; color:#8b5cf6; font-weight:600">Sources · APIs the hub fetches</span>
@@ -1745,7 +1775,7 @@ class Component extends DCLogic {
     const changed=owner!==this._accountOwner;
     if(changed) {
       this._accountOwner=owner; ++this._accountEpoch;
-      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest; ++this._treeRequest; ++this._shopRequest;
+      ++this._hubRequest; ++this._healthRequest; ++this._visitsRequest; ++this._treeRequest; ++this._shopRequest; ++this._speechRequest;
       clearTimeout(this._accountQueued); clearTimeout(this._ft);
       if(this.broadcastH){this.broadcastH.stop();this.broadcastH=null;}
       this.locStop(false);
@@ -1756,6 +1786,7 @@ class Component extends DCLogic {
         health:null,healthErr:'',visits:null,visitsErr:'',whereNow:[],places:[],placeClasses:[],
         tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
         shop:null,shopOwner:null,shopStatus:'idle',shopMsg:'',shopBusy:false,shopDirty:false,
+        speech:null,speechOwner:null,speechStatus:'idle',speechMsg:'',
         loc:'off',locErr:'',reg:{...this.REG0},compose:false,settingsOpen:false,
         nameOpen:false,nameBusy:false,nameErr:false,nameLabel:'',nameClass:'home',nameMsg:'',
         nameReview:null,namePending:[],nameJournalErr:'',
@@ -1852,9 +1883,35 @@ class Component extends DCLogic {
           consumers: c.consumers || [], rotated: c.rotated_at ? String(c.rotated_at).slice(0, 10) : 'never', risk: c.location === 'client_bundle' ? 'Ships in every bundle. Safe only while RLS is real on every table it can reach.' : '' }))
       };
       this.setState({live,apps:live.apps,liveOwner:ticket.owner,liveBusy:false,liveError:'',authMsg:''});
-      this.loadHealth();this.loadVisits();
+      this.loadHealth();this.loadVisits();this.loadSpeech();
       if(localStorage.getItem('akatsuki_loc_on')!=='0')this.locStart();
     }catch(e){if(current())this.setState({live:null,apps:null,liveOwner:null,liveBusy:false,liveError:'Hub data unavailable. Refresh to try again.'});}
+  }
+  // R086 · Speech meters (Hub). Reads its own view; a missing table only affects this block.
+  _speechRequest = 0;
+  async loadSpeech() {
+    const ticket=this.accountTicket(),P=window.AkatsukiSpeech;
+    if(!ticket||!this.sb||!P)return;
+    const request=++this._speechRequest;
+    const current=()=>this.accountCurrent(ticket)&&request===this._speechRequest;
+    this.setState({speechStatus:'loading',speechMsg:''});
+    try {
+      const d=await P.load(this.sb,ticket.owner);
+      if(current())this.setState({speech:d,speechOwner:ticket.owner,speechStatus:'ready',speechMsg:''});
+    } catch(e) {
+      if(!current())return;
+      const c=P.classify(e);
+      this.setState({speech:null,speechOwner:null,speechStatus:c.status,speechMsg:c.message});
+    }
+  }
+  speechVals(account) {
+    const S=this.state,P=window.AkatsukiSpeech;
+    const v=P&&account&&S.speech&&S.speechOwner===account.owner?P.view(S.speech):{meters:[],reset:''};
+    return {
+      speechMeters:v.meters, speechReset:v.reset, speechHasMsg:!v.meters.length,
+      speechMessage:!account?'Sign in to see speech use.':S.speechMsg||'Loading speech use…',
+      speechRetry:!!account&&S.speechStatus!=='loading', reloadSpeech:()=>this.loadSpeech()
+    };
   }
   // R077 · Shop prompts (Settings). Reads its own row in its own request; a missing table only affects this block.
   _shopRequest = 0;
@@ -3124,6 +3181,7 @@ class Component extends DCLogic {
     activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:'',
     tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeTab:'tree',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
     shop:null,shopOwner:null,shopStatus:'idle',shopMsg:'',shopBusy:false,shopDirty:false,
+    speech:null,speechOwner:null,speechStatus:'idle',speechMsg:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
     rules: { 'Weekend shields-up': true, 'Credit emergency': true, 'Streak protection': true, 'Mood override': false },
     challengers: [
@@ -3682,9 +3740,9 @@ class Component extends DCLogic {
       }))
     };
 
-    const treeVals=this.treeVals(isHub,account,liveData), shopVals=this.shopVals(account);
+    const treeVals=this.treeVals(isHub,account,liveData), shopVals=this.shopVals(account), speechVals=this.speechVals(account);
     return {
-      ...locVals, ...nameVals, ...treeVals, ...shopVals,
+      ...locVals, ...nameVals, ...treeVals, ...shopVals, ...speechVals,
       isHub,isToday,isReminders,isContracts,showReminderWorkspace:isToday||isReminders,showLegacyHeader:isHub||isDaily,
       showDailyTabs:mobile&&isDaily,
       currentToday:current(isToday),currentReminders:current(isReminders),currentDaily:current(isDaily),
