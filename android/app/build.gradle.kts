@@ -44,8 +44,22 @@ android {
     lint { warningsAsErrors = false; abortOnError = true }
 }
 
+// Robolectric would download this Android image by itself during the tests, without cache or retry.
+// Gradle fetches it instead, and the tests run offline.
+val robolectricAndroid: Configuration by configurations.creating { isTransitive = false }
+val robolectricJars by tasks.registering(Sync::class) {
+    from(robolectricAndroid)
+    into(layout.buildDirectory.dir("robolectric"))
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(robolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric").get().asFile.path)
+}
+
 // No libraries in the app itself: nothing that could send data anywhere.
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
+    robolectricAndroid("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
 }
