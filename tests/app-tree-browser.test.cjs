@@ -6,12 +6,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const root=process.cwd(),origin='https://akatsuki.test';
   const fake=fs.readFileSync(path.join(root,'tests/fixtures/app-tree-supabase.js'),'utf8');
   const umd=(pkg,file)=>fs.readFileSync(path.join(path.dirname(require.resolve(pkg+'/package.json')),'umd',file),'utf8');
-  async function open(viewport,{missing=false}={}){
+  async function open(viewport,{missing=false,noPurpose=false}={}){
     const page=await browser.newPage({viewport,serviceWorkers:'block'});
     page.setDefaultTimeout(12000);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript({content:umd('react','react.production.min.js')+'\n'+umd('react-dom','react-dom.production.min.js')+
-      '\nlocalStorage.setItem("akatsuki_loc_on","0");'+(missing?'window.__appTreeStartMissing=true;':'')});
+      '\nlocalStorage.setItem("akatsuki_loc_on","0");'+(missing?'window.__appTreeStartMissing=true;':'')+(noPurpose?'window.__appTreeNoPurpose=true;':'')});
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.hostname==='cdn.jsdelivr.net'&&url.pathname.includes('supabase-js'))return route.fulfill({contentType:'application/javascript',body:fake});
@@ -100,6 +100,43 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       assert.deepEqual(errors,[]);
       console.log('PASS App tree desktop: build order from the Five, move up saves ranks, failed save keeps the order, 1200 fit');
       await page.close();
+    }
+    // R088: write what each app is for; other drafts survive a save; a missing column only affects this tab.
+    for(const width of [320,390,1200]){
+      const {page,errors}=await open({width,height:844});
+      await page.getByRole('button',{name:/Hub$/}).filter({visible:true}).first().click();
+      const tree=page.getByRole('region',{name:'App tree',exact:true});
+      await tree.getByRole('button',{name:'What each app is for',exact:true}).click();
+      await tree.getByText(/0 of 4 written/).waitFor();
+      assert.equal(await tree.getByRole('button',{name:'Save Calendar',exact:true}).isDisabled(),true);
+      await tree.getByLabel('What Chatak is for').fill('Unsaved draft');
+      await tree.getByLabel('What Calendar is for').fill('Dates and times');
+      await tree.getByLabel('How Calendar links to your other apps').fill('Weekly Focus sends it tasks with a date');
+      await tree.getByRole('button',{name:'Save Calendar',exact:true}).click();
+      await tree.getByText('Saved what Calendar is for.',{exact:true}).waitFor();
+      assert.deepEqual((await lastWrite(page)).payload,[{user_id:'fixture-owner',app_key:'cal',name:'Calendar',purpose:'Dates and times',links_note:'Weekly Focus sends it tasks with a date'}]);
+      await tree.getByText(/1 of 4 written/).waitFor();
+      assert.equal(await tree.getByLabel('What Chatak is for').inputValue(),'Unsaved draft');
+      await page.evaluate(()=>{window.__appTreeFixture.failNextWrite={code:'08006'};});
+      await tree.getByRole('button',{name:'Save Chatak',exact:true}).click();
+      await tree.getByRole('group',{name:'Chatak',exact:true}).getByText('Not saved. Check your connection and try again.',{exact:true}).waitFor();
+      assert.equal(await tree.getByLabel('What Chatak is for').inputValue(),'Unsaved draft','a failed save keeps the text');
+      await fits(page,'Purposes '+width);
+      if(process.env.SHOTS)await tree.screenshot({path:path.join(process.env.SHOTS,'purpose-'+width+'.png')});
+      await tree.getByRole('button',{name:'Tree',exact:true}).click();
+      await tree.getByRole('button',{name:/^Calendar.*Dates and times/}).waitFor();
+      if(process.env.SHOTS)await tree.screenshot({path:path.join(process.env.SHOTS,'tree-'+width+'.png')});
+      assert.deepEqual(errors,[]);await page.close();
+    }
+    {
+      const {page,errors}=await open({width:390,height:844},{noPurpose:true});
+      await page.getByRole('button',{name:/Hub$/}).filter({visible:true}).first().click();
+      const tree=page.getByRole('region',{name:'App tree',exact:true});
+      await tree.getByRole('button',{name:/^Calendar/}).waitFor();
+      await tree.getByRole('button',{name:'What each app is for',exact:true}).click();
+      await tree.getByText(/akatsuki_app_purpose_R088\.sql/).waitFor();
+      assert.deepEqual(errors,[]);await page.close();
+      console.log('PASS App purposes: write, save, draft kept, failed save keeps text, shown in tree, before R088, 320/390/1200 fit');
     }
     // Missing table: the Hub still works and the tree says what to run.
     {

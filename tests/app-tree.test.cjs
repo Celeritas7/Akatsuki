@@ -49,7 +49,7 @@ test('tree: hub cards are signed, Weekly Focus-only apps are contract pending, s
   // Astrocyte is not in the Five and was never added: offered to add, not in the tree.
   assert(!m.apps.some(a => a.name === 'Astrocyte'));
   assert.deepEqual(m.addable.map(w => w.name), ['Astrocyte']);
-  assert.deepEqual(m.counts, { total: 6, ongoing: 0, pending: 1, unset: 6 });
+  assert.deepEqual(m.counts, { total: 6, ongoing: 0, pending: 1, unset: 6, purposed: 0 });
   assert.equal(by.cost.priority, 'medium'); assert.equal(by.cost.priorityFrom, 'wf');
   assert.equal(by.wf.lastLabel, 'active 5 weeks ago');
 });
@@ -136,4 +136,14 @@ test('R075 is owner-only, read-only toward Weekly Focus and has no anon access',
   assert.doesNotMatch(code, /grant [^;]* to anon/i);
   assert.doesNotMatch(code, /(insert into|update|delete from|alter table|drop [a-z]+ [^;]*)\s+(public\.)?weekly_focus/i);
   for (const p of ['select', 'insert', 'update', 'delete']) assert.match(code, new RegExp(`for ${p} to authenticated`));
+});
+
+test('R088 purposes: trimmed, capped, blank clears, never mixed into other saves', () => {
+  const r = T.planRows(owner, [{ app_key: 'cal', name: 'Calendar', purpose: '  Dates ', links_note: ' ' , status: 'done' }], 'purpose')[0];
+  assert.deepEqual(r, { user_id: owner, app_key: 'cal', name: 'Calendar', purpose: 'Dates', links_note: null });
+  assert.equal(T.planRows(owner, [{ app_key: 'cal', name: 'C', purpose: 'x'.repeat(2000) }], 'purpose')[0].purpose.length, 1000);
+  assert(!('purpose' in T.planRows(owner, [{ app_key: 'cal', name: 'C', purpose: 'x' }], 'status')[0]));
+  const m = T.build({ hubApps, wf, plans: [{ app_key: 'cal', name: 'Calendar', purpose: 'Dates', links_note: 'Reads tasks' }], now: NOW });
+  assert.equal(m.counts.purposed, 1);
+  assert.equal(T.purposeText(m.apps), 'Calendar: Dates\n  Links: Reads tasks');
 });

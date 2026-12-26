@@ -1235,6 +1235,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
             <nav aria-label="App tree views" style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" class="aka-nav-btn" aria-pressed="{{ treeTabTree }}" onClick="{{ showTreeTab }}">Tree</button>
               <button type="button" class="aka-nav-btn" aria-pressed="{{ treeTabOrder }}" onClick="{{ showOrderTab }}">Build order</button>
+              <button type="button" class="aka-nav-btn" aria-pressed="{{ treeTabPurpose }}" onClick="{{ showPurposeTab }}">What each app is for</button>
             </nav>
             <sc-if value="{{ treeTabTree }}" hint-placeholder-val="{{ true }}">
               <div class="aka-tree">
@@ -1251,6 +1252,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                             <sc-if value="{{ a.hasFive }}" hint-placeholder-val="{{ false }}"><span class="aka-tree-tag five">{{ a.fiveLabel }}</span></sc-if>
                             <span class="aka-tree-tag">{{ a.priorityTag }}</span>
                           </span>
+                          <sc-if value="{{ a.purpose }}" hint-placeholder-val="{{ false }}"><span style="flex-basis:100%;font-size:.9rem;overflow-wrap:anywhere">{{ a.purpose }}</span></sc-if>
                           <span class="aka-tree-meta">{{ a.meta }}</span>
                         </button>
                         <sc-if value="{{ a.expanded }}" hint-placeholder-val="{{ false }}">
@@ -1297,6 +1299,26 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                   <p class="aka-contract-note" style="margin:0">Services on the hub: {{ treeServices }}</p>
                 </sc-if>
               </div>
+            </sc-if>
+            <sc-if value="{{ treeTabPurpose }}" hint-placeholder-val="{{ false }}">
+              <p class="aka-contract-note" style="margin:0">{{ purposeIntro }}</p>
+              <sc-if value="{{ purposeReady }}" hint-placeholder-val="{{ true }}">
+                <div><button type="button" class="aka-action" onClick="{{ purposeCopy }}" disabled="{{ purposeCopyOff }}">Copy all as text</button></div>
+                <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">
+                  <sc-for list="{{ purposeApps }}" as="a" hint-placeholder-count="4">
+                    <div role="group" aria-label="{{ a.name }}" class="aka-tree-detail">
+                      <h3 style="margin:0">{{ a.name }}</h3>
+                      <label style="display:flex;flex-direction:column;gap:6px;min-width:0"><span class="aka-contract-note">What it is for</span>
+                        <textarea class="aka-contract-field" rows="3" maxlength="1000" aria-label="{{ a.purposeLabel }}" value="{{ a.purpose }}" onChange="{{ a.setPurpose }}" style="resize:vertical"></textarea></label>
+                      <label style="display:flex;flex-direction:column;gap:6px;min-width:0"><span class="aka-contract-note">How it links to your other apps</span>
+                        <textarea class="aka-contract-field" rows="2" maxlength="1000" aria-label="{{ a.linksLabel }}" value="{{ a.links }}" onChange="{{ a.setLinks }}" style="resize:vertical"></textarea></label>
+                      <sc-if value="{{ a.shares }}" hint-placeholder-val="{{ false }}"><span class="aka-contract-note">{{ a.shares }}</span></sc-if>
+                      <div><button type="button" class="aka-action" aria-label="{{ a.saveLabel }}" onClick="{{ a.save }}" disabled="{{ a.saveOff }}">{{ a.saveText }}</button></div>
+                      <sc-if value="{{ a.failed }}" hint-placeholder-val="{{ false }}"><span class="aka-contract-note" style="color:#f87171">{{ a.failed }}</span></sc-if>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
             </sc-if>
             <sc-if value="{{ treeTabOrder }}" hint-placeholder-val="{{ false }}">
               <p class="aka-contract-note" style="margin:0">Your build order, first at the top. Apps marked Done are left out. Move an app up or down to change it.</p>
@@ -1788,7 +1810,7 @@ class Component extends DCLogic {
       this.setState({...JSON.parse(JSON.stringify(daily)),session:session||null,
         live:null,apps:null,liveBusy:false,liveOwner:null,liveError:'',
         health:null,healthErr:'',visits:null,visitsErr:'',whereNow:[],places:[],placeClasses:[],
-        tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
+        tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeOpen:'',treeDraft:{},treeBusy:false,treeNotice:'',treeAddPick:'',
         shop:null,shopOwner:null,shopStatus:'idle',shopMsg:'',shopBusy:false,shopDirty:false,
         speech:null,speechOwner:null,speechStatus:'idle',speechMsg:'',
         loc:'off',locErr:'',reg:{...this.REG0},compose:false,settingsOpen:false,
@@ -2015,7 +2037,7 @@ class Component extends DCLogic {
   treeSave(rows,field,notice) { return this.treeWrite((T,owner)=>T.save(this.sb,owner,rows,field),notice); }
   treeVals(isHub,account,liveData) {
     const S=this.state,T=window.AkatsukiAppTree;
-    if(!isHub)return {treeTabTree:false,treeTabOrder:false,treeReady:false,treeGroups:[],treeOrder:[],treeAddOptions:[]};
+    if(!isHub)return {treeTabTree:false,treeTabOrder:false,treeTabPurpose:false,purposeApps:[],treeReady:false,treeGroups:[],treeOrder:[],treeAddOptions:[]};
     const mine=!!account&&S.treeOwner===account.owner&&!!S.tree&&!!T;
     const model=mine?T.build({hubApps:liveData?liveData.apps:[],plans:S.tree.plans,wf:S.tree.wf}):null;
     const busy=!!S.treeBusy;
@@ -2028,7 +2050,8 @@ class Component extends DCLogic {
     else if(S.treeNotice){statusText=S.treeNotice;statusColor=/^Not saved/.test(S.treeNotice)?'#f87171':'var(--text-secondary)';}
     const vals={treeReady:!!model,treeBusy:busy,treeStatusText:statusText,treeStatusColor:statusColor,
       treeCanRetry:!!account&&!model&&['error','unavailable'].includes(S.treeStatus),treeRetry:()=>this.loadTree(),
-      treeTabTree:!!model&&S.treeTab!=='order',treeTabOrder:!!model&&S.treeTab==='order',
+      treeTabTree:!!model&&!['order','purpose'].includes(S.treeTab),treeTabOrder:!!model&&S.treeTab==='order',treeTabPurpose:!!model&&S.treeTab==='purpose',
+      showPurposeTab:()=>this.setState({treeTab:'purpose'}),purposeApps:[],purposeReady:false,purposeIntro:'',purposeCopyOff:true,purposeCopy:()=>{},
       showTreeTab:()=>this.setState({treeTab:'tree'}),showOrderTab:()=>this.setState({treeTab:'order'}),
       treeWfUrl:T?T.WF_URL:'#',treeSummary:'',treeGroups:[],treeOrder:[],treeAddOptions:[],treeAddPick:S.treeAddPick||'',
       setTreeAddPick:e=>this.setState({treeAddPick:e.target.value}),treeAddDisabled:true,treeAdd:()=>{},treeHasServices:false,treeServices:''};
@@ -2041,7 +2064,7 @@ class Component extends DCLogic {
     const prLabel=a=>a.priority?T.PRIORITY_LABEL[a.priority]+(a.priorityFrom==='wf'?' (Weekly Focus)':''):'No priority';
     vals.treeGroups=model.groups.map(g=>({label:g.label,count:g.apps.length,apps:g.apps.map(a=>{
       const expanded=S.treeOpen===a.key;
-      const out={key:a.key,name:a.name,expanded,pending:!a.contract,hasFive:!!a.five,fiveLabel:a.five?'★ Five #'+a.five:'',
+      const out={key:a.key,name:a.name,purpose:a.purpose,expanded,pending:!a.contract,hasFive:!!a.five,fiveLabel:a.five?'★ Five #'+a.five:'',
         priorityTag:prLabel(a),meta:tasks(a),toggle:()=>this.setState(s=>({treeOpen:s.treeOpen===a.key?'':a.key,treeNotice:''})),
         detailLabel:a.name+' settings',statusGroupLabel:'Status of '+a.name,priorityGroupLabel:'Priority of '+a.name,pairLabel:'Weekly Focus app for '+a.name};
       if(!expanded)return out;
@@ -2060,6 +2083,29 @@ class Component extends DCLogic {
       out.removeIt=()=>this.treeWrite((T,owner)=>T.remove(this.sb,owner,a.key),`${a.name} was removed from the tree.`);
       return out;
     })}));
+    vals.purposeReady=S.tree.purposeReady!==false;
+    vals.purposeIntro=vals.purposeReady?`Write what each app is for, so a new task or idea goes to the right one. ${c.purposed} of ${c.total} written.`
+      :'This needs one more step in the database. Run sql/akatsuki_app_purpose_R088.sql once in the Supabase SQL Editor, then reload.';
+    if(S.treeTab==='purpose'&&vals.purposeReady){
+      const drafts=S.treeDraft||{},names=new Map((liveData?liveData.apps:[]).map(a=>[a.id,a.name])),live=(liveData&&liveData.links||[]).filter(l=>l.state==='live');
+      const byName=model.apps.slice().sort((x,y)=>x.name.localeCompare(y.name));
+      vals.purposeCopyOff=!T.purposeText(byName);
+      vals.purposeCopy=()=>{const failed=()=>this.setState({treeNotice:'Not copied. Your browser blocked the clipboard.'});
+        try{navigator.clipboard.writeText(T.purposeText(byName)).then(()=>this.setState({treeNotice:'Copied. Paste it into any chat.'}),failed);}catch(_){failed();}};
+      vals.purposeApps=byName.map(a=>{
+        const d=drafts[a.key]||{purpose:a.purpose,links:a.linksNote},changed=d.purpose.trim()!==a.purpose||d.links.trim()!==a.linksNote;
+        const set=k=>e=>{const v=e.target.value;this.setState(s=>({treeNotice:'',treeDraft:{...s.treeDraft,[a.key]:{...((s.treeDraft||{})[a.key]||{purpose:a.purpose,links:a.linksNote}),[k]:v}}}));};
+        const with_=[...new Set(live.filter(l=>l.from===a.key||l.to===a.key).map(l=>l.from===a.key?l.to:l.from).filter(k=>k!==a.key))].map(k=>k==='hub'?'Akatsuki':names.get(k)||k).sort();
+        return {name:a.name,purpose:d.purpose,links:d.links,purposeLabel:'What '+a.name+' is for',linksLabel:'How '+a.name+' links to your other apps',
+          setPurpose:set('purpose'),setLinks:set('links'),shares:with_.length?'Already shares data with: '+with_.join(', '):'',
+          saveLabel:'Save '+a.name,saveText:changed?'Save':'Saved',saveOff:busy||!changed,
+          failed:S.treeSaved===a.key&&/^Not saved/.test(S.treeNotice||'')?S.treeNotice:'',
+          save:()=>this.treeWrite(async(T,owner)=>{this.setState({treeSaved:a.key});await T.save(this.sb,owner,[{...row(a),purpose:d.purpose,links_note:d.links}],'purpose');
+            // Keep anything typed while the save was running.
+            this.setState(s=>{const now=(s.treeDraft||{})[a.key];if(now!==drafts[a.key])return null;const rest={...s.treeDraft};delete rest[a.key];return {treeDraft:rest};});},`Saved what ${a.name} is for.`)};
+      });
+      vals.purposeApps.forEach(x=>{if(!x.purpose&&!x.links&&x.saveOff)x.saveText='Save';});
+    }
     const order=model.order;
     vals.treeOrder=order.map((a,i)=>({pos:i+1,name:a.name,
       meta:[a.status?T.STATUS_LABEL[a.status]:'Status not set',prLabel(a),a.contract?'':'Contract pending',a.five?'Five #'+a.five:'',tasks(a)].filter(Boolean).join(' · '),
@@ -3183,7 +3229,7 @@ class Component extends DCLogic {
     dependencyService:'',dependencyStatus:'idle',dependencyRows:[],dependencyVersions:[],dependencyComplete:false,dependencyImpact:'',dependencySnapshot:null,dependencyFocus:'',dependencyChecks:[],dependencyEditor:null,dependencyBusy:false,dependencyMessage:'',dependencyError:false,dependencyStatusMessage:'',
     healthService:'',healthStatus:'idle',healthDependencies:[],healthReports:[],healthVersions:[],healthEditor:null,healthBusy:false,healthMessage:'',healthError:false,healthStatusMessage:'',
     activityService:'',activityCategory:'',activityStatus:'idle',activityEvents:[],activityTotal:0,activityMessage:'',
-    tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeTab:'tree',treeOpen:'',treeBusy:false,treeNotice:'',treeAddPick:'',
+    tree:null,treeOwner:null,treeStatus:'idle',treeMessage:'',treeTab:'tree',treeOpen:'',treeDraft:{},treeBusy:false,treeNotice:'',treeAddPick:'',
     shop:null,shopOwner:null,shopStatus:'idle',shopMsg:'',shopBusy:false,shopDirty:false,
     speech:null,speechOwner:null,speechStatus:'idle',speechMsg:'',
     form: { day: 'weekday', time: '21:15', dur: 30, lock: 'soft', note: '' },
