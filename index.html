@@ -100,6 +100,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
     .aka-tree-order-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border-radius:12px;background:var(--bg-secondary);border:1px solid var(--border-color);min-width:0;}
     .aka-tree-pos {font-weight:700;color:#fdba74;min-width:1.6em;}
     .aka-app-shell { position:relative; z-index:1; display:flex; min-height:100vh; align-items:stretch; }
+    /* R087 UI check: supporting text stays readable over the moon, and every button is a full touch target. */
+    .aka-app-shell { --text-secondary:#b8b8ce; }
+    .aka-app-shell > main > header { --text-secondary:#e4e4f0; }
+    .aka-app-shell > main button, [role="dialog"] button { min-height:44px; }
     /* B6D-F3: the phone/tablet content scrolls inside the visible viewport.
        Hub growth and browser toolbar resizing must not move the tab bar. */
     @media (max-width:899px) {
@@ -243,7 +247,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
       <section aria-label="Reminder overview" style="display:flex;flex-direction:column;gap:14px">
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="aka-action primary" onClick="{{ newReminder }}" disabled="{{ reminderDisabled }}">＋ New reminder (General)</button>
-          <sc-if value="{{ isToday }}"><button type="button" class="aka-action" onClick="{{ openReminders }}">Manage reminders</button></sc-if>
+          <sc-if value="{{ isToday }}"><a class="aka-action" href="habits.html" style="text-decoration:none">Habit checklist</a><button type="button" class="aka-action" onClick="{{ openReminders }}">Manage reminders</button></sc-if>
           <button type="button" class="aka-action" onClick="{{ editReminderSchedules }}" disabled="{{ reminderDisabled }}">Edit schedules</button>
           <button type="button" class="aka-action" onClick="{{ openReminderSettings }}" disabled="{{ reminderDisabled }}">Reminder settings</button>
           <button type="button" class="aka-action" onClick="{{ refreshReminders }}">Refresh</button>
@@ -630,7 +634,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
               <span></span>
               <div style="position:relative; height:18px">
                 <sc-for list="{{ ticks }}" as="k" hint-placeholder-count="7">
-                  <span style="position:absolute; left: {{ k.left }}%; top:0; transform:translateX(-50%); font-size:.75rem; color:var(--text-muted); font-variant-numeric:tabular-nums">{{ k.label }}</span>
+                  <span style="white-space:nowrap; position:absolute; left: {{ k.left }}%; top:0; transform:translateX(-50%); font-size:.75rem; color:var(--text-muted); font-variant-numeric:tabular-nums">{{ k.label }}</span>
                 </sc-for>
               </div>
               <span style="font-size:.85rem; color:#fdba74; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ baseName }} · base</span>
