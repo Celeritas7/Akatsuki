@@ -61,7 +61,9 @@ jobs:
           done
           echo "Not up after 5 minutes:"; tail -50 /tmp/emulator.log; exit 1
       - name: End-to-end test
-        run: python3 -u test/emulator.py apk/app-debug.apk out
+        run: |
+          pip install -q --break-system-packages pillow
+          python3 -u test/emulator.py apk/app-debug.apk out
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: emulator-results, path: android/out, retention-days: 7 }
