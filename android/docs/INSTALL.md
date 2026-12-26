@@ -52,7 +52,7 @@ If you run the command again, the old token stops working and you must enter the
 ## 3. Get the app on the phone
 
 1. Merge the pull request. If you added the secrets after merging, open **Actions → Android app → Run workflow** on `main`.
-2. Wait until the run is green (about 20 minutes).
+2. Wait until the run is green (10 to 20 minutes).
 3. On the phone, open the repository's **Releases** page in Chrome and tap `akatsuki-location.apk`.
 4. Open the downloaded file. Android says that Chrome may not install apps. Tap **Settings**, switch on **Allow from this source**, and go back.
 5. Tap **Install**. If Play Protect does not know the app, tap **More details → Install anyway**.

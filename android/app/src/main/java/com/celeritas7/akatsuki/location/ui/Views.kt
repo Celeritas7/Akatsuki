@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -18,6 +19,8 @@ fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 /** A scrolling column that stays clear of the status bar, the title bar and the keyboard. */
 fun Activity.column(): LinearLayout {
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(32)) }
+    // Dark clock and icons on the light theme; without this they are white on white.
+    val dark = resources.configuration.isNightModeActive
     setContentView(ScrollView(this).apply {
         isFillViewport = true
         clipToPadding = false
@@ -34,6 +37,8 @@ fun Activity.column(): LinearLayout {
             if (v.paddingTop != want) v.post { v.requestApplyInsets() }
         }
     })
+    val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     return box
 }
 
