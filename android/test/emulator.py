@@ -22,6 +22,14 @@ def server_on():
     global server
     server = subprocess.Popen([sys.executable, str(here / "fake_server.py"), str(tmp)]); time.sleep(1)
 def server_off(): server.kill(); server.wait()
+def network(on):
+    """Airplane mode, and then a wait until Android really has, or has lost, its network."""
+    def there():
+        sh(f"cmd connectivity airplane-mode {'disable' if on else 'enable'}")
+        lines = [l for l in sh("dumpsys connectivity", False).splitlines() if "Active default network" in l]
+        assert lines, "dumpsys does not name the active network"
+        return ("none" not in lines[0]) == on
+    until(f"the network is {'on' if on else 'off'}", there)
 def requests(): return [json.loads(l) for l in (tmp / "requests").read_text().splitlines()]
 def ok(): return [r for r in requests() if r["code"] == 200]
 def db(q):
@@ -83,6 +91,9 @@ def section(name, f):
     except (Exception, SystemExit) as e:
         failed.append(name); print(f"FAILED {name}: {type(e).__name__} {e}", flush=True)
         keep = ("akatsuki", "AndroidRuntime", "ForegroundService", "LocationManagerService")
+        # Put things back, so that one failure does not make the next parts fail too.
+        answer(200); sh("cmd connectivity airplane-mode disable", False)
+        if server and server.poll() is not None: server_on()
         for l in [l for l in sh("logcat -d -t 1500", False).splitlines() if any(k in l for k in keep)][-40:]: print("   |", l[:220])
 
 def online():
@@ -92,12 +103,12 @@ def online():
     r = ok()[0]; assert r["_type"] == "location" and r["token"] == "test-token" and isinstance(r["tst"], int) and {"lat", "lon", "acc"} <= set(r), r
 
 def offline_then_online():
-    server_off(); sh("svc wifi disable; svc data disable"); before = len(ok())
+    server_off(); network(False); before = len(ok())
     for _ in range(3): fix()
     until("no network is logged", lambda: events("NO_NETWORK"))
     waiting = [int(t / 1000) for t, in db("select t from fixes where state='WAITING' order by t")]
     assert len(waiting) >= 3, waiting
-    server_on(); sh("svc wifi enable; svc data enable")
+    server_on(); network(True)
     until("everything waiting is sent", lambda: len(ok()) >= before + len(waiting), 240)
     got = [r["tst"] for r in ok()[before:]]; assert got[:len(waiting)] == waiting and got == sorted(got), (waiting, got)
     print("ok    oldest first, nothing lost")
