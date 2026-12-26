@@ -1,0 +1,102 @@
+name: Android app
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+defaults:
+  run:
+    working-directory: android
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21', cache: gradle }
+      - name: Unit tests, lint and test build
+        run: ./gradlew --no-daemon --console=plain testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: test-build, path: android/app/build/outputs/apk/debug/app-debug.apk, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with: { name: test-reports, path: android/app/build/reports, retention-days: 7 }
+
+  emulator:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: test-build, path: android/apk }
+      - name: Start an Android 16 emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          IMAGE='system-images;android-36;google_apis;x86_64'
+          (yes || true) | "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$SDK/avdmanager" create avd -n test -k "$IMAGE" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > /tmp/emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          timeout 300 bash -c 'until [ "$('"$ANDROID_HOME"'/platform-tools/adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+      - name: End-to-end test
+        run: python3 -u test/emulator.py apk/app-debug.apk out
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: emulator-results, path: android/out, retention-days: 7 }
+
+  release:
+    needs: [test, emulator]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      KEYSTORE_B64: ${{ secrets.AKATSUKI_KEYSTORE_B64 }}
+    steps:
+      - name: Are the signing secrets there?
+        id: key
+        working-directory: .
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then echo "found=yes" >> "$GITHUB_OUTPUT"
+          else echo "::warning::No APK was made. Add the two signing secrets (android/docs/INSTALL.md, step 1) and run this workflow again."; fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.found
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.found
+        with: { distribution: temurin, java-version: '21' }
+      - name: Build and sign
+        if: steps.key.outputs.found
+        env:
+          AKATSUKI_KEYSTORE_FILE: ${{ runner.temp }}/akatsuki.jks
+          AKATSUKI_KEYSTORE_PASSWORD: ${{ secrets.AKATSUKI_KEYSTORE_PASSWORD }}
+          AKATSUKI_KEY_ALIAS: akatsuki
+        run: |
+          export AKATSUKI_VERSION_CODE=$((GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))
+          echo "VERSION=$AKATSUKI_VERSION_CODE" >> "$GITHUB_ENV"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$AKATSUKI_KEYSTORE_FILE"
+          trap 'rm -f "$AKATSUKI_KEYSTORE_FILE"' EXIT
+          ./gradlew --no-daemon --console=plain assembleRelease
+          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk akatsuki-location.apk
+      - name: Publish on the Releases page
+        if: steps.key.outputs.found
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "android-v1.0.$VERSION" akatsuki-location.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "Akatsuki Location 1.0.$VERSION" --notes "Download akatsuki-location.apk on the phone. It installs over the old version. Guide: android/docs/INSTALL.md"
