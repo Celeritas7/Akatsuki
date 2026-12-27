@@ -1,7 +1,7 @@
 -- OwnTracks (ot:pixel) against the new app (ot:oneplus), per day, Tokyo time.
 -- Read only. No coordinates. Run it in the Supabase SQL editor after three full days.
 -- Set the first full day on the next line. Leave out the day you installed the app.
-with settings as (select date '2026-12-28' as first_day, 3 as days),
+with settings as (select date '2027-01-04' as first_day, 3 as days),
 devices(device) as (values ('ot:pixel'), ('ot:oneplus')),
 day as (
   select d::date as day, tstzrange(d at time zone 'Asia/Tokyo', (d + interval '1 day') at time zone 'Asia/Tokyo') as span
