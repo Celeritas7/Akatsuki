@@ -6,6 +6,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.location.LocationManager
@@ -67,6 +68,8 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val set = app.prefs.settings
         box.removeAllViews()
+        val rows = health()
+        if (app.prefs.recording) setupWarning(rows.filter { it.needed && !it.ok })
 
         box.addView(Switch(this).apply {
             text = "Record my location"
@@ -86,7 +89,7 @@ class MainActivity : Activity() {
         s.lastEvent(Ev.MODE)?.let { if (app.prefs.recording) box.text("Timing now: ${it.detail}") }
 
         box.heading("Health check")
-        val problems = health().count { it.draw() }
+        val problems = rows.count { it.draw() }
         if (problems == 0) box.text("Everything the app can check is fine.")
 
         box.heading("Fixes per hour today")
@@ -128,7 +131,23 @@ class MainActivity : Activity() {
         box.text("Version ${BuildConfig.VERSION_NAME}", 12f, top = 16)
     }
 
-    private inner class Row(val ok: Boolean, val good: String, val bad: String, val button: String, val fix: () -> Unit) {
+    /** The switch can be on while the phone will not let the app work, so say that above the switch. */
+    private fun setupWarning(open: List<Row>) {
+        val first = open.firstOrNull() ?: return
+        val inside = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0x33C2410C); setStroke(dp(2), 0xFFC2410C.toInt()) }
+        }
+        inside.text("⚠ Setup not finished", 18f, true).isAccessibilityHeading = true
+        inside.text("Recording is switched on, but it will not work properly yet.")
+        for (r in open) inside.text("• ${r.bad}")
+        inside.button(first.button, first.fix)
+        box.addView(inside, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    }
+
+    /** [needed]: without it, recording in the background, sending or warning does not work. */
+    private inner class Row(val ok: Boolean, val good: String, val bad: String, val button: String, val needed: Boolean = false, val fix: () -> Unit) {
         /** Returns true when this row is a problem. */
         fun draw(): Boolean {
             box.text((if (ok) "✓ " else "⚠ ") + if (ok) good else bad, bold = !ok, top = 8)
@@ -143,24 +162,24 @@ class MainActivity : Activity() {
         val fine = Control.canLocate(this)
         return listOfNotNull(
             Row(app.token.exists && app.store.get("blocked") == 0L, "Token saved",
-                if (app.token.exists) "The server refused the token. Sending has stopped." else "No token yet", "Enter token") { go(TokenActivity::class.java) },
+                if (app.token.exists) "The server refused the token. Sending has stopped." else "No token yet", "Enter token", needed = true) { go(TokenActivity::class.java) },
             Row(app.prefs.timingsSaved, "Timings checked", "Enter your own commute times", "Open timings") { go(SettingsActivity::class.java) },
-            Row(fine, "Precise location allowed", "Location is not allowed yet. Choose \"Precise\" and \"While using the app\"", "Allow location") {
+            Row(fine, "Precise location allowed", "Location is not allowed yet. Choose \"Precise\" and \"While using the app\"", "Allow location", needed = true) {
                 ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
             },
             if (fine) Row(Control.canLocateInBackground(this), "Location allowed all the time",
-                "Location works only while the app is open. Choose \"Allow all the time\" on the next page", "Open permission page") {
+                "Location works only while the app is open. Choose \"Allow all the time\" on the next page", "Open permission page", needed = true) {
                 ask(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             } else null,
-            Row(getSystemService(LocationManager::class.java).isLocationEnabled, "Phone location is on", "Phone location is switched off", "Open location settings") {
+            Row(getSystemService(LocationManager::class.java).isLocationEnabled, "Phone location is on", "Phone location is switched off", "Open location settings", needed = true) {
                 open(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             },
             Row(Control.granted(this, Manifest.permission.POST_NOTIFICATIONS), "Notifications allowed",
-                "Notifications are blocked, so the app cannot warn you", "Allow notifications") { ask(Manifest.permission.POST_NOTIFICATIONS) },
+                "Notifications are blocked, so the app cannot warn you", "Allow notifications", needed = true) { ask(Manifest.permission.POST_NOTIFICATIONS) },
             Row(power.isIgnoringBatteryOptimizations(packageName), "Battery optimisation is off for this app",
-                "Battery optimisation is on. Android will pause this app", "Switch it off") { open(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true) },
+                "Battery optimisation is on. Android will pause this app", "Switch it off", needed = true) { open(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true) },
             Row(!getSystemService(ActivityManager::class.java).isBackgroundRestricted, "Background use is not restricted",
-                "This app is restricted in the background. Choose \"Unrestricted\" or \"Allow background activity\"", "Open app page") { open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) },
+                "This app is restricted in the background. Choose \"Unrestricted\" or \"Allow background activity\"", "Open app page", needed = true) { open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) },
             Row(packageManager.isAutoRevokeWhitelisted, "Permissions are not removed when unused",
                 "Android may remove permissions if you do not open the app for months. Switch off \"Manage app if unused\"", "Open app page") { open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) },
             Row(!power.isPowerSaveMode, "Battery saver is off", "Battery saver is on. It can delay fixes", "Open battery saver") { open(Settings.ACTION_BATTERY_SAVER_SETTINGS) },

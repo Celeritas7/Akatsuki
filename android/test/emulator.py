@@ -164,7 +164,15 @@ def screens():
     sh("input swipe 500 1700 500 300 300"); time.sleep(2); shot("main-3")
     for name in ("SettingsActivity", "TokenActivity", "LogActivity"):
         sh(f"su 0 am start -n {PKG}/{CLS}.ui.{name}", False); time.sleep(3); shot(name); sh("input keyevent KEYCODE_BACK"); time.sleep(1)
-    sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification")
+    sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); sh("cmd statusbar collapse")
+    main = f"am start -W -n {PKG}/{CLS}.ui.MainActivity"
+    def warned():
+        sh("uiautomator dump /sdcard/ui.xml", False)
+        return "Setup not finished" in sh("cat /sdcard/ui.xml", False)
+    sh(main); time.sleep(3); assert not warned(), "a setup warning although all is allowed"
+    # Taking a permission away also ends the app.
+    sh(f"pm revoke {PKG} android.permission.ACCESS_BACKGROUND_LOCATION"); time.sleep(2); sh(main); time.sleep(3)
+    until("the missing permission is shown at the top", warned, 30); shot("setup-not-finished")
     assert not sh("logcat -d -b crash", False).count(PKG), sh("logcat -d -b crash", False)
 
 try:
