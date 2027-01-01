@@ -22,10 +22,11 @@
   const session = { user: { id: owner, email: 'fixture@example.test' }, access_token: 'fixture-token' };
   const TREE = ['akatsuki_app_plan', 'akatsuki_wf_app_progress'];
   function query(table) {
-    const filters = []; let op = 'select', payload = null, limit = null;
+    const filters = []; let op = 'select', payload = null, limit = null, cols = '';
     const run = () => {
       fx.reads.push(op + ':' + table);
       if (fx.treeMissing && TREE.includes(table)) return { data: null, error: { code: 'PGRST205', message: 'Could not find the table public.' + table } };
+      if (window.__appTreeNoPurpose && table === 'akatsuki_app_plan' && /purpose/.test(cols)) return { data: null, error: { code: '42703', message: 'column akatsuki_app_plan.purpose does not exist' } };
       if (op !== 'select') {
         fx.writes.push({ op, table, payload: JSON.parse(JSON.stringify(payload)) });
         if (fx.failNextWrite) { const error = fx.failNextWrite; fx.failNextWrite = null; return { data: null, error }; }
@@ -47,7 +48,7 @@
       return { data: JSON.parse(JSON.stringify(rows)), error: null, count: rows.length };
     };
     const q = {
-      select() { return q; }, eq(k, v) { filters.push(r => r[k] === v); return q; }, in(k, v) { filters.push(r => v.includes(r[k])); return q; },
+      select(c) { cols = String(c || ''); return q; }, eq(k, v) { filters.push(r => r[k] === v); return q; }, in(k, v) { filters.push(r => v.includes(r[k])); return q; },
       order() { return q; }, limit(n) { limit = n; return q; }, gte() { return q; }, gt() { return q; }, lt() { return q; }, lte() { return q; },
       neq() { return q; }, is() { return q; }, not() { return q; }, or() { return q; }, range() { return q; },
       upsert(p) { op = 'upsert'; payload = Array.isArray(p) ? p : [p]; return q; },

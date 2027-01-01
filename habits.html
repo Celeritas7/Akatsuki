@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0f">
+<title>Habit checklist · Akatsuki</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="_ds/scriptura-design-system-72b4840c-4eb9-43ac-b161-8ce4436f9707/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/scriptura-design-system-72b4840c-4eb9-43ac-b161-8ce4436f9707/tokens/colors.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg-primary); color: var(--text-primary); font: 16px/1.5 'Outfit', system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 16px max(40px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 20px; }
+  h1 { font-size: 1.6rem; line-height: 1.2; margin: 0; } h2 { font-size: 1.1rem; margin: 0; } h3 { font-size: .95rem; margin: 10px 0 0; color: #fdba74; } p { margin: 0; }
+  #app, .screen, .card { display: flex; flex-direction: column; gap: 14px; } #app { gap: 20px; }
+  .note { color: #a5a5c0; font-size: .9rem; } .note:empty { display: none; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn { font: inherit; min-height: 44px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; text-decoration: none; }
+  .btn[aria-pressed=true] { color: #fdba74; background: rgba(249,115,22,.13); border-color: rgba(249,115,22,.55); }
+  .btn.primary { background: #b91c1c; border-color: #ef4444; color: #fff; font-weight: 600; }
+  .screen > .btn { align-self: flex-start; }
+  :focus-visible { outline: 2px solid #fdba74; outline-offset: 2px; }
+  .field { font: inherit; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); color-scheme: dark; }
+  .field.date { width: auto; } textarea { resize: vertical; } label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 16px; padding: 16px; }
+  .three { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .line { font: inherit; text-align: left; min-height: 44px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--border-color); background: none; color: inherit; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .line span { min-width: 0; overflow-wrap: anywhere; } .line small { color: #a5a5c0; flex: none; }
+  #app .card > .line, #app .card > h3 { margin-bottom: -8px; }
+  .edit { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); padding: 12px 0; } .wide { grid-column: 1 / -1; }
+
+  .sheet { background: #fff; color: #111; border-radius: 6px; padding: 24px; } .sheet[hidden] { display: none; }
+  .sheet header { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 16px; flex-wrap: wrap; border-bottom: 2px solid #111; padding-bottom: 8px; }
+  .sheet h2 { font-size: 1.35rem; }
+  .sheet table { width: 100%; border-collapse: collapse; } .sheet thead { display: table-header-group; }
+  .sheet th { text-align: left; font-weight: 600; } .sheet .head th { padding: 14px 0 4px; font-size: .95rem; }
+  .sheet td { border-bottom: 1px solid #ccc; padding: 6px 0; vertical-align: middle; }
+  .sheet .habit span { display: inline; overflow-wrap: anywhere; margin-right: 8px; line-height: 1.3; } .sheet small { color: #555; font-size: .78rem; white-space: nowrap; }
+  .sheet .tick { width: 34px; text-align: left; } .week .tick { text-align: center; padding-left: 2px; padding-right: 2px; } .sheet thead .tick small { display: block; }
+  .sheet .once { width: auto; } .once small { margin-left: 6px; }
+  .box { display: inline-block; width: 20px; height: 20px; border: 1.5px solid #111; border-radius: 3px; vertical-align: middle; }
+  @media (max-width: 480px) { .sheet { padding: 16px 12px; } .week .tick { width: 24px; } .week .box { width: 16px; height: 16px; } .week .habit { padding-right: 6px; font-size: .88rem; } .week .habit small { display: none; } }
+
+  @page { size: A4 portrait; margin: 10mm 12mm; }
+  @media print {
+    body { background: #fff; font-size: 11.5pt; } .screen, .top { display: none !important; }
+    main { max-width: none; padding: 0; display: block; } #app { display: block; }
+    .sheet { padding: 0; border-radius: 0; } .sheet tr { break-inside: avoid; } .sheet .head { break-after: avoid; }
+    .sheet .head th { padding: 2.6mm 0 .6mm; } .sheet td { padding: .8mm 0; } .box { width: 4.6mm; height: 4.6mm; }
+    .sheet .tick { width: 9mm; } .week .tick { width: 8.5mm; } .sheet .once { width: auto; } .week .habit { font-size: 9.5pt; padding-right: 2mm; } .week td { padding: .6mm 0; } .week .habit small { display: inline; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="top row" style="justify-content:space-between"><h1>Habit checklist</h1><a class="btn" href="./">← Akatsuki</a></div>
+  <div id="app"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0"></script>
+<script src="js/config.js"></script>
+<script src="js/akatsuki-habits.js"></script>
+<script>AkatsukiHabits.start();</script>
+</body>
+</html>
