@@ -1276,6 +1276,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                             <span class="aka-contract-note">{{ a.pairNote }}</span>
                             <div style="display:flex;gap:8px;flex-wrap:wrap">
                               <a class="aka-action" href="{{ treeWfUrl }}" target="_blank" rel="noopener" style="text-decoration:none">Open Weekly Focus</a>
+                              <a class="aka-action" href="{{ a.storyUrl }}" aria-label="{{ a.storyLabel }}" style="text-decoration:none">Story</a>
                               <sc-if value="{{ a.canRemove }}" hint-placeholder-val="{{ false }}"><button type="button" class="aka-action" onClick="{{ a.removeIt }}" disabled="{{ treeBusy }}">Remove from tree</button></sc-if>
                             </div>
                           </div>
@@ -1313,7 +1314,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
                       <label style="display:flex;flex-direction:column;gap:6px;min-width:0"><span class="aka-contract-note">How it links to your other apps</span>
                         <textarea class="aka-contract-field" rows="2" maxlength="1000" aria-label="{{ a.linksLabel }}" value="{{ a.links }}" onChange="{{ a.setLinks }}" style="resize:vertical"></textarea></label>
                       <sc-if value="{{ a.shares }}" hint-placeholder-val="{{ false }}"><span class="aka-contract-note">{{ a.shares }}</span></sc-if>
-                      <div><button type="button" class="aka-action" aria-label="{{ a.saveLabel }}" onClick="{{ a.save }}" disabled="{{ a.saveOff }}">{{ a.saveText }}</button></div>
+                      <div><button type="button" class="aka-action" aria-label="{{ a.saveLabel }}" onClick="{{ a.save }}" disabled="{{ a.saveOff }}">{{ a.saveText }}</button> <a class="aka-action" href="{{ a.storyUrl }}" aria-label="{{ a.storyLabel }}" style="text-decoration:none;display:inline-block;box-sizing:border-box">Story</a></div>
                       <sc-if value="{{ a.failed }}" hint-placeholder-val="{{ false }}"><span class="aka-contract-note" style="color:#f87171">{{ a.failed }}</span></sc-if>
                     </div>
                   </sc-for>
@@ -2079,6 +2080,7 @@ class Component extends DCLogic {
       out.setPair=e=>{const v=e.target.value;if(v===out.pairValue)return;
         this.treeSave([{...row(a),wf_item_id:v==='-'?'':v}],'wf_item_id',v==='-'?`${a.name} is no longer paired with Weekly Focus.`:`${a.name} is paired with ${(model.wfItems.find(w=>w.item_id===v)||{}).name||'that app'} in Weekly Focus.`);};
       out.pairNote=a.pairing==='auto'?'Matched by name. Choose another app to change it.':a.pairing==='stored'?(a.pairMissing?'The paired app is no longer in Weekly Focus.':'Paired by you.'):'Pair it to show its Weekly Focus tasks here.';
+      out.storyUrl='story.html?app='+encodeURIComponent(a.key)+'&name='+encodeURIComponent(a.name);out.storyLabel=a.name+' story';
       out.canRemove=a.removable;
       out.removeIt=()=>this.treeWrite((T,owner)=>T.remove(this.sb,owner,a.key),`${a.name} was removed from the tree.`);
       return out;
@@ -2096,7 +2098,7 @@ class Component extends DCLogic {
         const d=drafts[a.key]||{purpose:a.purpose,links:a.linksNote},changed=d.purpose.trim()!==a.purpose||d.links.trim()!==a.linksNote;
         const set=k=>e=>{const v=e.target.value;this.setState(s=>({treeNotice:'',treeDraft:{...s.treeDraft,[a.key]:{...((s.treeDraft||{})[a.key]||{purpose:a.purpose,links:a.linksNote}),[k]:v}}}));};
         const with_=[...new Set(live.filter(l=>l.from===a.key||l.to===a.key).map(l=>l.from===a.key?l.to:l.from).filter(k=>k!==a.key))].map(k=>k==='hub'?'Akatsuki':names.get(k)||k).sort();
-        return {name:a.name,purpose:d.purpose,links:d.links,purposeLabel:'What '+a.name+' is for',linksLabel:'How '+a.name+' links to your other apps',
+        return {name:a.name,purpose:d.purpose,links:d.links,storyUrl:'story.html?app='+encodeURIComponent(a.key)+'&name='+encodeURIComponent(a.name),storyLabel:a.name+' story',purposeLabel:'What '+a.name+' is for',linksLabel:'How '+a.name+' links to your other apps',
           setPurpose:set('purpose'),setLinks:set('links'),shares:with_.length?'Already shares data with: '+with_.join(', '):'',
           saveLabel:'Save '+a.name,saveText:changed?'Save':'Saved',saveOff:busy||!changed,
           failed:S.treeSaved===a.key&&/^Not saved/.test(S.treeNotice||'')?S.treeNotice:'',
