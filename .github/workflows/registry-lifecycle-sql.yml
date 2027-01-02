@@ -172,3 +172,24 @@ jobs:
         env:
           PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: bash tests/speech-sql.sh
+      - name: Company holiday R093 — private calendar security and atomic overrides (disposable database)
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -d postgres -c 'create database akatsuki_company_fixture'
+          export PGDATABASE=akatsuki_company_fixture
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $$ begin
+            if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role nologin; end if;
+          end $$;
+          create schema auth;
+          create table auth.users(id uuid primary key);
+          create function auth.uid() returns uuid language sql stable as $$
+            select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+          $$;
+          grant usage on schema auth to anon,authenticated;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f sql/akatsuki_holidays_R092.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/akatsuki_company_calendar_R093.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/company-calendar-rls.sql
