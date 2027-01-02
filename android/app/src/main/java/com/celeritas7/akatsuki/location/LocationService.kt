@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import com.celeritas7.akatsuki.location.core.DAY
 import com.celeritas7.akatsuki.location.core.Ev
 import java.util.concurrent.Executors
 
@@ -43,7 +44,7 @@ class LocationService : Service() {
         ready = true
         thread = HandlerThread("engine").apply { start() }
         handler = Handler(thread.looper)
-        engine = Engine(this, handler, net)
+        engine = Engine(this, handler, net, ::arm)
         handler.post { engine.begin() }
         registerReceiver(phone, IntentFilter().apply {
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
@@ -96,17 +97,30 @@ class LocationService : Service() {
     private val network = object : ConnectivityManager.NetworkCallback() {
         private var good = false
         override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
+            wifi(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
             val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             if (ok && !good) engine.send(true)
             good = ok
         }
-        override fun onLost(n: Network) { good = false }
+        override fun onLost(n: Network) { good = false; wifi(false) }
+        private var onWifi = false
+        private fun wifi(now: Boolean) {
+            if (onWifi && !now) engine.wifiLost()
+            onWifi = now
+        }
     }
 
     // The motion sensor costs almost no battery and can wake a sleeping phone. It fires once, then must be set again.
     private fun sensors() = getSystemService(SensorManager::class.java)
     private fun sensor(): Sensor? = sensors()?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
-    private fun arm() { sensor()?.let { sensors()?.requestTriggerSensor(motion, it) } }
+    // Set again after each quiet fix as well: on one phone it went silent for days.
+    private fun arm() {
+        val s = sensor() ?: return
+        sensors()?.cancelTriggerSensor(motion, s)
+        if (sensors()?.requestTriggerSensor(motion, s) == true) return
+        val said = app.store.lastEvent(Ev.SENSOR)?.at ?: 0
+        if (System.currentTimeMillis() - said > DAY) app.store.log(Ev.SENSOR, "Android did not switch it on")
+    }
     private val motion = object : TriggerEventListener() {
         override fun onTrigger(e: TriggerEvent?) {
             handler.post { engine.motion() }

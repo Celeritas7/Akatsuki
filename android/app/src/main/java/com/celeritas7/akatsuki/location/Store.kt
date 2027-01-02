@@ -64,7 +64,9 @@ class Store(context: Context, name: String? = "akatsuki-location.db") : SQLiteOp
 
     fun count(state: FixState): Int = one("select count(*) from fixes where state = ?", state).toInt()
     fun oldestWaitingTime(): Long = one("select min(t) from fixes where state = 'WAITING'")
-    fun fixTimes(from: Long, to: Long): List<Long> = list("select t from fixes where t >= ? and t < ? order by t", from, to) { it.getLong(0) }
+    fun fixes(from: Long): List<Fix> = list("select id, t, lat, lon, acc from fixes where t >= ? order by t", from) {
+        Fix(it.getLong(0), it.getLong(1), it.getDouble(2), it.getDouble(3), it.getInt(4))
+    }
 
     // Log
     fun log(type: Ev, detail: String = "", at: Long = System.currentTimeMillis(), from: Long? = null) {

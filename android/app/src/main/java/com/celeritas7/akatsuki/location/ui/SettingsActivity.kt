@@ -29,8 +29,11 @@ class SettingsActivity : Activity() {
         box.text("Public holidays count as weekdays. To switch one off, give it the same start and end.")
         window("Morning", { s.commute1 }) { s = s.copy(commute1 = it) }
         window("Evening", { s.commute2 }) { s = s.copy(commute2 = it) }
-        number("A fix every … seconds (60 to 120). Also used while you are moving", s.commuteSec, 60..120) { s = s.copy(commuteSec = it) }
-        number("Still again after … minutes without moving (2 to 15)", s.stillAfterMin, 2..15) { s = s.copy(stillAfterMin = it) }
+        number("A fix every … seconds (60 to 120)", s.commuteSec, 60..120) { s = s.copy(commuteSec = it) }
+        box.heading("Out")
+        box.text("Used when you are away from all your saved places, also while you stand in a shop. After an hour at one spot the app slows down until you move on.")
+        number("A fix every … seconds (30 to 120)", s.outSec, 30..120) { s = s.copy(outSec = it) }
+        number("Without saved places: still again after … minutes without moving (2 to 15)", s.stillAfterMin, 2..15) { s = s.copy(stillAfterMin = it) }
         box.heading("Still")
         number("A fix every … minutes (5 to 15)", s.stillMin, 5..15) { s = s.copy(stillMin = it) }
         box.heading("Night")

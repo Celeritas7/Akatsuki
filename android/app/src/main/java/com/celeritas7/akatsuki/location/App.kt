@@ -38,7 +38,7 @@ class Prefs(context: Context) {
         get() {
             val d = Settings()
             return Settings(
-                window("commute1", d.commute1), window("commute2", d.commute2), p.getInt("commuteSec", d.commuteSec),
+                window("commute1", d.commute1), window("commute2", d.commute2), p.getInt("commuteSec", d.commuteSec), p.getInt("outSec", d.outSec),
                 p.getInt("stillMin", d.stillMin), window("night", d.night), p.getInt("nightMin", d.nightMin),
                 p.getBoolean("nightOn", d.nightOn), p.getInt("lowBatteryPct", d.lowBatteryPct), p.getInt("stillAfterMin", d.stillAfterMin),
             ).clamped()
@@ -49,7 +49,7 @@ class Prefs(context: Context) {
                 for ((k, w) in listOf("commute1" to s.commute1, "commute2" to s.commute2, "night" to s.night)) {
                     putInt("${k}From", w.startMin); putInt("${k}To", w.endMin)
                 }
-                putInt("commuteSec", s.commuteSec); putInt("stillMin", s.stillMin); putInt("nightMin", s.nightMin)
+                putInt("commuteSec", s.commuteSec); putInt("outSec", s.outSec); putInt("stillMin", s.stillMin); putInt("nightMin", s.nightMin)
                 putBoolean("nightOn", s.nightOn); putInt("lowBatteryPct", s.lowBatteryPct); putInt("stillAfterMin", s.stillAfterMin)
             }.commit()
         }

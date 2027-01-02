@@ -13,6 +13,8 @@ enum class Ev(val text: String) {
     APP_UPDATED("App updated"),
     MODE("Timing changed"),
     MOTION("Movement noticed"),
+    WIFI_LOST("Wi-Fi lost: checking if you left"),
+    SENSOR("Motion sensor"),
     LOCATION_OFF("Phone location switched off"),
     LOCATION_ON("Phone location switched on"),
     PERMISSION_LOST("Location permission lost"),

@@ -1,6 +1,6 @@
 """End-to-end test on a running emulator, with the debug build and a fake server. Usage: emulator.py app-debug.apk output-folder
 It shows that the parts work together. It cannot show that a real phone keeps the app alive."""
-import base64, io, json, pathlib, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+import base64, io, json, pathlib, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 
 APK, OUT = sys.argv[1], pathlib.Path(sys.argv[2])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -157,22 +157,34 @@ def restart_of_the_phone():
     sent = [r["tst"] for r in ok()]; assert sent == sorted(sent), "order"
     assert all("150.0" not in d for d, in db("select detail from events")), "a position in the log"
 
+def out_of_all_places():
+    """With a saved place far away the app is out: it must check about every minute by itself."""
+    tell("--ez place true --ez fix true")
+    until("the out timing starts", lambda: events("MODE")[-1][1] == "out")
+    n = db("select count(*) from fixes")[0][0]; time.sleep(5)
+    until("two more fixes come without asking", lambda: db("select count(*) from fixes")[0][0] >= n + 2, 200)
+
+def ui():
+    sh("uiautomator dump /sdcard/ui.xml", False)
+    return sh("cat /sdcard/ui.xml", False)
+def tap(text):
+    m = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', ui())
+    assert m, f"{text} is not on the screen"
+    x1, y1, x2, y2 = map(int, m.groups()); sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}"); time.sleep(2)
+
 def screens():
-    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd uimode night no"); time.sleep(2)
-    sh(f"am start -W -n {PKG}/{CLS}.ui.MainActivity"); time.sleep(4); shot("main")
-    sh("input swipe 500 1700 500 500 300"); time.sleep(2); shot("main-2")
-    sh("input swipe 500 1700 500 300 300"); time.sleep(2); shot("main-3")
-    for name in ("SettingsActivity", "TokenActivity", "LogActivity"):
+    main = f"am start -W -n {PKG}/{CLS}.ui.MainActivity"
+    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(2)
+    sh(main); time.sleep(4); shot("today")
+    page = ui(); assert "Not recording" not in page and "Setup not finished" not in page, "a warning although all is allowed"
+    for tab in ("Places", "Settings", "Log"): tap(tab); shot(tab)
+    tap("Today")
+    for name in ("SettingsActivity", "TokenActivity"):
         sh(f"su 0 am start -n {PKG}/{CLS}.ui.{name}", False); time.sleep(3); shot(name); sh("input keyevent KEYCODE_BACK"); time.sleep(1)
     sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); sh("cmd statusbar collapse")
-    main = f"am start -W -n {PKG}/{CLS}.ui.MainActivity"
-    def warned():
-        sh("uiautomator dump /sdcard/ui.xml", False)
-        return "Setup not finished" in sh("cat /sdcard/ui.xml", False)
-    sh(main); time.sleep(3); assert not warned(), "a setup warning although all is allowed"
     # Taking a permission away also ends the app.
     sh(f"pm revoke {PKG} android.permission.ACCESS_BACKGROUND_LOCATION"); time.sleep(2); sh(main); time.sleep(3)
-    until("the missing permission is shown at the top", warned, 30); shot("setup-not-finished")
+    until("the missing permission is shown at the top", lambda: "Not recording" in ui(), 30); shot("not-recording")
     assert not sh("logcat -d -b crash", False).count(PKG), sh("logcat -d -b crash", False)
 
 try:
@@ -191,6 +203,7 @@ try:
     section("killed by the system", killed_by_the_system)
     section("update over the old version", update_over_the_old_version)
     section("restart of the phone", restart_of_the_phone)
+    section("out of all places", out_of_all_places)
     section("screens", screens)
     if failed: raise SystemExit("FAILED: " + ", ".join(failed))
     print("ALL PASSED")

@@ -31,6 +31,15 @@ class TimingTest {
     }
     @Test fun lowBatteryUsesStillTimingEvenWhenMoving() =
         assertEquals(Plan(Mode.LOW_BATTERY, 12 * MINUTE), Timing.plan(at("2026-06-03T08:30"), s, moving = true, lowBattery = true))
+    @Test fun outIsFasterThanEverythingButLowBatteryAndNightsOff() {
+        fun out(t: String, low: Boolean = false, set: Settings = s) = Timing.plan(at(t), set, moving = false, lowBattery = low, out = true)
+        assertEquals(Plan(Mode.OUT, MINUTE), out("2026-06-03T13:00"))
+        assertEquals(Plan(Mode.OUT, MINUTE), out("2026-06-03T08:30"))
+        assertEquals(Mode.OUT, out("2026-06-03T02:00").mode)
+        assertEquals(Mode.LOW_BATTERY, out("2026-06-03T13:00", low = true).mode)
+        assertEquals(Mode.OFF, out("2026-06-03T02:00", set = s.copy(nightOn = false)).mode)
+        assertEquals(30_000L, out("2026-06-03T13:00", set = s.copy(outSec = 1)).delayMs)
+    }
     @Test fun nightsOffWaitsUntilTheNightEnds() =
         assertEquals(Plan(Mode.OFF, 4 * HOUR), Timing.plan(at("2026-06-03T02:00"), s.copy(nightOn = false), true, false))
     @Test fun wakesEarlyWhenAnotherTimingStarts() =
@@ -110,5 +119,78 @@ class MovementTest {
         val m = Movement { listOf(place) }
         m.fix(0.0); now += 12 * MINUTE; m.fix(400.0, acc = 600f)
         assertFalse(m.active(now)); assertEquals(1L, m.placeId)
+    }
+    @Test fun standingInAShopStaysFast() {
+        val m = Movement { listOf(place) }
+        m.fix(0.0); now += 12 * MINUTE; m.fix(800.0)
+        repeat(50) { now += MINUTE; m.fix(800.0 + it % 3) }
+        assertFalse("not moving", m.moving)
+        assertTrue("but still out", m.out(now))
+    }
+    @Test fun anHourAtOneSpotSlowsDownUntilYouMoveOn() {
+        val m = Movement { listOf(place) }
+        m.fix(0.0); now += 12 * MINUTE; m.fix(5000.0)
+        now += HOUR; m.fix(5010.0)
+        assertFalse(m.out(now))
+        now += 12 * MINUTE; m.fix(5400.0)
+        assertTrue(m.out(now))
+    }
+    @Test fun comingHomeIsQuietAfterAFewCloseChecks() {
+        val m = Movement { listOf(place) }
+        m.fix(3000.0); assertTrue(m.out(now))
+        now += MINUTE; m.fix(20.0)
+        assertFalse(m.out(now)); assertTrue(m.active(now))
+        now += 4 * MINUTE; m.fix(20.0)
+        assertFalse(m.active(now))
+    }
+    @Test fun withoutSavedPlacesNothingIsOut() {
+        val m = Movement { emptyList() }
+        m.fix(0.0); now += 12 * MINUTE; m.fix(800.0)
+        assertFalse(m.out(now))
+    }
+    @Test fun aLostWifiAtHomeAsksForCloseChecks() {
+        val m = Movement { listOf(place) }
+        m.onLeaveHint(now); assertFalse("not at a place", m.active(now))
+        m.fix(0.0); now += HOUR
+        assertFalse(m.active(now)); m.onLeaveHint(now); assertTrue(m.active(now))
+    }
+}
+
+/** The list of the day on the first tab. */
+class TodayTest {
+    private val home = SavedPlace(1, "Home", 10.0, 150.0, 100)
+    private val day = at("2026-06-03T00:00")
+    private val fixes = mutableListOf<Fix>()
+    private fun fix(t: String, m: Double, acc: Int = 10) { fixes += Fix(0, at("2026-06-03T$t"), 10.0 + m / 111_195, 150.0, acc) }
+    private fun fixes(from: String, to: String, every: Int, m: Double) {
+        var t = at("2026-06-03T$from")
+        while (t <= at("2026-06-03T$to")) { fixes += Fix(0, t, 10.0 + m / 111_195, 150.0, 10); t += every * MINUTE }
+    }
+    private fun build(now: String) = Today.build(fixes, listOf(home), day, at("2026-06-03T$now")) { _, _ -> "why" }
+    private fun Seg.say() = "$kind ${stamp(from).takeLast(5)}-${stamp(to).takeLast(5)} $text".trim()
+
+    @Test fun aShoppingTrip() {
+        fixes("09:00", "10:00", 12, 0.0)
+        fix("10:03", 200.0); fix("10:04", 400.0); fixes("10:06", "10:20", 1, 800.0)
+        fix("10:22", 500.0); fix("10:24", 250.0); fixes("10:26", "10:38", 12, 5.0)
+        assertEquals(listOf("PLACE 09:00-10:00 Home", "MOVE 10:00-10:06", "STOP 10:06-10:20", "MOVE 10:20-10:26", "PLACE 10:26-10:45 Home"), build("10:45").map { it.say() })
+    }
+    @Test fun aGapHasItsReason() {
+        fix("02:00", 0.0); fix("05:00", 0.0)
+        assertEquals(listOf("GAP 02:00-05:00 why", "PLACE 05:00-05:10 Home"), build("05:10").map { it.say() })
+        assertEquals("GAP 05:00-06:00 why", build("06:00").last().say())
+    }
+    @Test fun oneStrayFixAtHomeIsNotATrip() {
+        fix("09:00", 0.0); fix("09:12", 300.0); fix("09:24", 0.0)
+        assertEquals(listOf("PLACE 09:00-09:30 Home"), build("09:30").map { it.say() })
+    }
+    @Test fun aVagueFixDoesNotEndAStay() {
+        fix("09:00", 0.0); fix("09:12", 400.0, acc = 600); fix("09:24", 0.0)
+        assertEquals(1, build("09:30").size)
+    }
+    @Test fun theDayStartsAtMidnight() {
+        fixes += Fix(0, day - 10 * MINUTE, 10.0, 150.0, 10); fix("00:08", 0.0)
+        assertEquals(listOf("PLACE 00:00-00:20 Home"), build("00:20").map { it.say() })
+        assertTrue(Today.build(emptyList(), listOf(home), day, day + HOUR) { _, _ -> "" }.isEmpty())
     }
 }

@@ -2,5 +2,4 @@
     <string name="app_name">Akatsuki Location</string>
     <string name="settings">Timings</string>
     <string name="token">Token</string>
-    <string name="log">Log</string>
 </resources>

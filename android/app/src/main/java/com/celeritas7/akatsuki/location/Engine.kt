@@ -15,7 +15,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /** The working part of the service. Everything here runs on [handler]'s thread, except sending ([net]). */
-class Engine(private val c: Context, private val handler: Handler, private val net: ScheduledExecutorService) {
+class Engine(private val c: Context, private val handler: Handler, private val net: ScheduledExecutorService, private val rearm: () -> Unit) {
     private val s = c.app.store
     private val power = c.getSystemService(PowerManager::class.java)
     private val location = c.getSystemService(LocationManager::class.java)
@@ -128,11 +128,23 @@ class Engine(private val c: Context, private val handler: Handler, private val n
 
     fun motion() {
         val now = System.currentTimeMillis()
-        val already = movement.active(now)
+        val already = movement.active(now) || movement.out(now)
         movement.onMotionSensor(now)
-        if (already || stopped) return
+        if (!already) look(now, Ev.MOTION)
+    }
+
+    /** Leaving home usually ends its Wi-Fi within a minute or two. This costs nothing and needs no sensor. */
+    fun wifiLost() {
+        val now = System.currentTimeMillis()
+        if (movement.placeId == null || movement.active(now)) return
+        movement.onLeaveHint(now)
+        look(now, Ev.WIFI_LOST)
+    }
+
+    private fun look(now: Long, why: Ev) {
+        if (stopped) return
         if (Timing.mode(now, c.app.prefs.settings, moving = false, lowBattery = lowBattery) == Mode.OFF) return
-        s.log(Ev.MOTION)
+        s.log(why)
         if (lowBattery) return
         awake.acquire(2 * MINUTE)
         // At once, so that the last point inside a place is as late as possible.
@@ -146,6 +158,7 @@ class Engine(private val c: Context, private val handler: Handler, private val n
         if (l != null) record(l, now)
         else if (location.isLocationEnabled && Control.canLocate(c)) s.log(Ev.NO_FIX)
         schedule(plan(now), now)
+        if (!movement.active(now) && !movement.out(now)) rearm()
         send()
         Alerts.check(c, now)
         if (now - s.get("cleaned") > DAY) { s.cleanUp(now); s.set("cleaned", now) }
@@ -174,7 +187,7 @@ class Engine(private val c: Context, private val handler: Handler, private val n
         }
     }
 
-    private fun plan(now: Long) = Timing.plan(now, c.app.prefs.settings, movement.active(now), lowBattery)
+    private fun plan(now: Long) = Timing.plan(now, c.app.prefs.settings, movement.active(now), lowBattery, movement.out(now))
 
     private fun schedule(p: Plan, now: Long) {
         if (stopped) return
@@ -186,7 +199,7 @@ class Engine(private val c: Context, private val handler: Handler, private val n
         s.set("due", due)
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, p.delayMs)
-        if (p.mode == Mode.COMMUTE) {
+        if (p.mode == Mode.COMMUTE || p.mode == Mode.OUT) {
             // Doze lets an alarm through only every nine minutes, so stay awake; the alarm is the backup.
             awake.acquire(p.delayMs + MINUTE)
             Control.wakeIn(c, p.delayMs + 30_000)
