@@ -60,7 +60,7 @@ If you run the command again, the old token stops working and you must enter the
 
 ## 4. Set up the app
 
-Open **Akatsuki Location**. The health check shows what is missing, each with a button.
+Open **Akatsuki Location**. The **Today** tab shows what is missing, with a button. **Settings** has the full health check.
 
 1. **Enter token:** paste it and tap **Check and save**. It should say that the server accepted it. Then clear your clipboard.
 2. **Open timings:** enter your own commute times and tap **Save**. The app starts with example times.
@@ -69,8 +69,8 @@ Open **Akatsuki Location**. The health check shows what is missing, each with a 
 5. **Allow notifications.**
 6. **Battery optimisation → Switch it off**, then **Allow**.
 7. **Manage app if unused:** on the app page, switch it off.
-8. Switch on **Record my location**. A quiet notification appears and stays.
-9. At home, tap **Save this place**. Do the same at the office.
+8. Switch on **Recording** on the **Today** tab. A quiet notification appears and stays.
+9. At home, open **Places** and tap **Save this place**. Do the same at the office and other places where you stay long. **This matters:** only away from your saved places does the app check every minute. Do not save shops.
 
 ## 5. OnePlus settings
 
@@ -80,7 +80,7 @@ The app cannot read these settings, so check them by hand. OnePlus changes the n
 2. Look for **Auto launch** under **Settings → Apps** as well, and allow this app.
 3. Look in **Settings → Battery** for **Sleep standby optimisation** or **Advanced optimisation**, and switch it off.
 4. Open the app, go to the recent apps screen, tap the menu on the app's card and choose **Lock**.
-5. In the app, tap **Check them → I have done this**.
+5. In the app, open **Settings** and tap **Check them → I have done this**.
 
 OnePlus phones have been reported to change the battery setting back by themselves, above all after a system update. The app warns you if it sees that. Check these settings again after each system update. Source: https://dontkillmyapp.com/oneplus
 
@@ -88,9 +88,10 @@ Do not tap **Stop** in Android's list of active apps, and do not use **Force sto
 
 ## 6. Check that it works
 
-1. Tap **Take a fix and send now**. **Last sent** should change within a minute.
+1. In **Settings**, tap **Check and send now**. **Last sent** should change within a minute.
 2. Restart the phone and **unlock it once**. The quiet notification should come back without opening the app.
-3. Leave the phone for an hour. The chart should show fixes for that hour.
+3. Leave the phone for an hour. The bar on the **Today** tab should have no red stripes for that hour.
+4. Walk to a shop and stay there for 10 minutes. **Today** should say **Out**, and then show a **Stop**.
 
 ## Updates
 

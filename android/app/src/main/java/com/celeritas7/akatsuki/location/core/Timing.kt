@@ -31,6 +31,7 @@ data class Settings(
     val commute1: Window = Window(8 * 60, 9 * 60),
     val commute2: Window = Window(18 * 60, 19 * 60),
     val commuteSec: Int = 90,
+    val outSec: Int = 60,
     val stillMin: Int = 12,
     val night: Window = Window(0, 6 * 60),
     val nightMin: Int = 18,
@@ -41,6 +42,7 @@ data class Settings(
     /** Forces every value into the range that is safe for Akatsuki. */
     fun clamped() = copy(
         commuteSec = commuteSec.coerceIn(60, 120),
+        outSec = outSec.coerceIn(30, 120),
         stillMin = stillMin.coerceIn(5, 15),
         nightMin = nightMin.coerceIn(5, MAX_INTERVAL_MIN),
         lowBatteryPct = lowBatteryPct.coerceIn(0, 90),
@@ -54,7 +56,7 @@ data class Settings(
 const val MIN_PLANNED_HOURS = 9.0
 
 enum class Mode(val label: String) {
-    COMMUTE("commute"), STILL("still"), NIGHT("night"), LOW_BATTERY("low battery"), OFF("night, not recording")
+    OUT("out"), COMMUTE("commute"), STILL("still"), NIGHT("night"), LOW_BATTERY("low battery"), OFF("night, not recording")
 }
 
 /** [delayMs] is the wait until the next fix; for [Mode.OFF] it is the wait until recording resumes. */
@@ -65,13 +67,14 @@ object Timing {
     private fun weekday(z: ZonedDateTime) = z.dayOfWeek != DayOfWeek.SATURDAY && z.dayOfWeek != DayOfWeek.SUNDAY
 
     /** Public holidays count as weekdays: only Saturday and Sunday have no commute times. */
-    fun mode(now: Long, s: Settings, moving: Boolean, lowBattery: Boolean): Mode {
+    fun mode(now: Long, s: Settings, moving: Boolean, lowBattery: Boolean, out: Boolean = false): Mode {
         val z = Instant.ofEpochMilli(now).atZone(TOKYO)
         val min = z.minuteOfDay()
         val night = s.night.contains(min)
         return when {
             night && !s.nightOn -> Mode.OFF
             lowBattery -> Mode.LOW_BATTERY
+            out -> Mode.OUT
             moving -> Mode.COMMUTE
             weekday(z) && (s.commute1.contains(min) || s.commute2.contains(min)) -> Mode.COMMUTE
             night -> Mode.NIGHT
@@ -79,7 +82,8 @@ object Timing {
         }
     }
 
-    private fun interval(m: Mode, s: Settings) = when (m) {
+    fun interval(m: Mode, s: Settings) = when (m) {
+        Mode.OUT -> s.outSec * 1000L
         Mode.COMMUTE -> s.commuteSec * 1000L
         Mode.STILL, Mode.LOW_BATTERY -> s.stillMin * MINUTE
         Mode.NIGHT -> s.nightMin * MINUTE
@@ -87,14 +91,14 @@ object Timing {
     }
 
     /** The next fix is taken early if a different timing starts before the interval is over. */
-    fun plan(now: Long, raw: Settings, moving: Boolean, lowBattery: Boolean): Plan {
+    fun plan(now: Long, raw: Settings, moving: Boolean, lowBattery: Boolean, out: Boolean = false): Plan {
         val s = raw.clamped()
-        val mode = mode(now, s, moving, lowBattery)
+        val mode = mode(now, s, moving, lowBattery, out)
         val full = interval(mode, s)
         val limit = now + full
         var t = (now / MINUTE + 1) * MINUTE
         while (t < limit) {
-            if (mode(t, s, moving, lowBattery) != mode) return Plan(mode, t - now)
+            if (mode(t, s, moving, lowBattery, out) != mode) return Plan(mode, t - now)
             t += MINUTE
         }
         return Plan(mode, full)

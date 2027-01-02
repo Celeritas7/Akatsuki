@@ -1,6 +1,6 @@
 """End-to-end test on a running emulator, with the debug build and a fake server. Usage: emulator.py app-debug.apk output-folder
 It shows that the parts work together. It cannot show that a real phone keeps the app alive."""
-import base64, io, json, pathlib, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+import base64, io, json, pathlib, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 
 APK, OUT = sys.argv[1], pathlib.Path(sys.argv[2])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -22,6 +22,14 @@ def server_on():
     global server
     server = subprocess.Popen([sys.executable, str(here / "fake_server.py"), str(tmp)]); time.sleep(1)
 def server_off(): server.kill(); server.wait()
+def network(on):
+    """Airplane mode, and then a wait until Android really has, or has lost, its network."""
+    def there():
+        sh(f"cmd connectivity airplane-mode {'disable' if on else 'enable'}")
+        lines = [l for l in sh("dumpsys connectivity", False).splitlines() if "Active default network" in l]
+        assert lines, "dumpsys does not name the active network"
+        return ("none" not in lines[0]) == on
+    until(f"the network is {'on' if on else 'off'}", there)
 def requests(): return [json.loads(l) for l in (tmp / "requests").read_text().splitlines()]
 def ok(): return [r for r in requests() if r["code"] == 200]
 def db(q):
@@ -83,6 +91,9 @@ def section(name, f):
     except (Exception, SystemExit) as e:
         failed.append(name); print(f"FAILED {name}: {type(e).__name__} {e}", flush=True)
         keep = ("akatsuki", "AndroidRuntime", "ForegroundService", "LocationManagerService")
+        # Put things back, so that one failure does not make the next parts fail too.
+        answer(200); sh("cmd connectivity airplane-mode disable", False)
+        if server and server.poll() is not None: server_on()
         for l in [l for l in sh("logcat -d -t 1500", False).splitlines() if any(k in l for k in keep)][-40:]: print("   |", l[:220])
 
 def online():
@@ -92,12 +103,12 @@ def online():
     r = ok()[0]; assert r["_type"] == "location" and r["token"] == "test-token" and isinstance(r["tst"], int) and {"lat", "lon", "acc"} <= set(r), r
 
 def offline_then_online():
-    server_off(); sh("svc wifi disable; svc data disable"); before = len(ok())
+    server_off(); network(False); before = len(ok())
     for _ in range(3): fix()
     until("no network is logged", lambda: events("NO_NETWORK"))
     waiting = [int(t / 1000) for t, in db("select t from fixes where state='WAITING' order by t")]
     assert len(waiting) >= 3, waiting
-    server_on(); sh("svc wifi enable; svc data enable")
+    server_on(); network(True)
     until("everything waiting is sent", lambda: len(ok()) >= before + len(waiting), 240)
     got = [r["tst"] for r in ok()[before:]]; assert got[:len(waiting)] == waiting and got == sorted(got), (waiting, got)
     print("ok    oldest first, nothing lost")
@@ -146,14 +157,34 @@ def restart_of_the_phone():
     sent = [r["tst"] for r in ok()]; assert sent == sorted(sent), "order"
     assert all("150.0" not in d for d, in db("select detail from events")), "a position in the log"
 
+def out_of_all_places():
+    """With a saved place far away the app is out: it must check about every minute by itself."""
+    tell("--ez place true"); fix()
+    until("the out timing starts", lambda: events("MODE")[-1][1] == "out")
+    n = db("select count(*) from fixes")[0][0]; time.sleep(5)
+    until("two more fixes come without asking", lambda: db("select count(*) from fixes")[0][0] >= n + 2, 200)
+
+def ui():
+    sh("uiautomator dump /sdcard/ui.xml", False)
+    return sh("cat /sdcard/ui.xml", False)
+def tap(text):
+    m = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', ui())
+    assert m, f"{text} is not on the screen"
+    x1, y1, x2, y2 = map(int, m.groups()); sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}"); time.sleep(2)
+
 def screens():
-    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd uimode night no"); time.sleep(2)
-    sh(f"am start -W -n {PKG}/{CLS}.ui.MainActivity"); time.sleep(4); shot("main")
-    sh("input swipe 500 1700 500 500 300"); time.sleep(2); shot("main-2")
-    sh("input swipe 500 1700 500 300 300"); time.sleep(2); shot("main-3")
-    for name in ("SettingsActivity", "TokenActivity", "LogActivity"):
+    main = f"am start -W -n {PKG}/{CLS}.ui.MainActivity"
+    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(2)
+    sh(main); time.sleep(4); shot("today")
+    page = ui(); assert "Not recording" not in page and "Setup not finished" not in page, "a warning although all is allowed"
+    for tab in ("Places", "Settings", "Log"): tap(tab); shot(tab)
+    tap("Today")
+    for name in ("SettingsActivity", "TokenActivity"):
         sh(f"su 0 am start -n {PKG}/{CLS}.ui.{name}", False); time.sleep(3); shot(name); sh("input keyevent KEYCODE_BACK"); time.sleep(1)
-    sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification")
+    sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); sh("cmd statusbar collapse")
+    # Taking a permission away also ends the app.
+    sh(f"pm revoke {PKG} android.permission.ACCESS_BACKGROUND_LOCATION"); time.sleep(2); sh(main); time.sleep(3)
+    until("the missing permission is shown at the top", lambda: "Not recording" in ui(), 30); shot("not-recording")
     assert not sh("logcat -d -b crash", False).count(PKG), sh("logcat -d -b crash", False)
 
 try:
@@ -172,6 +203,7 @@ try:
     section("killed by the system", killed_by_the_system)
     section("update over the old version", update_over_the_old_version)
     section("restart of the phone", restart_of_the_phone)
+    section("out of all places", out_of_all_places)
     section("screens", screens)
     if failed: raise SystemExit("FAILED: " + ", ".join(failed))
     print("ALL PASSED")
