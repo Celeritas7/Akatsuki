@@ -46,7 +46,7 @@ function draw(){
     date.dateTime=d.date;
     detail.append(node('span',d.status==='holiday'?'Day off':d.status==='working'?'Working day':'Unconfirmed','tag '+(d.status==='holiday'?'off':d.status==='working'?'work':'unknown')));
     if(d.national.length)detail.append(node('div','National: '+d.national.map(n=>n.name).join(' / '),'muted'));
-    if(d.company)detail.append(node('div','Company: '+d.company.label+' · '+labelEntry(d.company)));
+    if(d.company){const description=d.company.kind==='transfer'?(d.date===d.company.date?'Transferred to '+d.company.end:'Replacement for '+d.company.date):labelEntry(d.company);detail.append(node('div','Company: '+d.company.label+' · '+description));}
     li.append(date,detail);$('effective-list').append(li);
   }
 }

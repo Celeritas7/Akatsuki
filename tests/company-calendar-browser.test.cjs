@@ -41,8 +41,8 @@ window.supabase={createClient(){return {
    await shift(page);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    const list=page.locator('#effective-list');
-   assert.match(await list.locator('li').filter({hasText:year+'-01-11'}).textContent(),/Working day.*National: National date/);
-   assert.match(await list.locator('li').filter({hasText:year+'-01-04'}).textContent(),/Day off.*Company transfer/);
+   assert.match(await list.locator('li').filter({has:page.locator('time[datetime="'+year+'-01-11"]')}).textContent(),/Working day.*National: National date/);
+   assert.match(await list.locator('li').filter({has:page.locator('time[datetime="'+year+'-01-04"]')}).textContent(),/Day off.*Company transfer/);
    await page.getByRole('button',{name:'Save company calendar'}).click();
    await page.getByText(/Company calendar saved/).waitFor();
    assert.equal(await page.evaluate(()=>fx.calls.length),1);
