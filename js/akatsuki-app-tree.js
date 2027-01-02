@@ -30,20 +30,28 @@
 
   async function load(sb, owner) {
     if (!sb || !owner) throw Object.assign(new Error('Sign in first'), { code: '42501' });
+    const COLS = 'user_id,app_key,name,status,priority,rank,wf_item_id,updated_at';
+    const plans = cols => sb.from(PLAN).select(cols).eq('user_id', owner).limit(LIMIT);
+    let purposeReady = true;
+    const readPlans = async () => {
+      const r = await plans(COLS + ',purpose,links_note');
+      if (!r.error || !['42703', 'PGRST204'].includes(r.error.code)) return r;
+      purposeReady = false; return plans(COLS); // R088 not run yet: the rest of the tree still works
+    };
     const [plan, wf] = await Promise.all([
-      sb.from(PLAN).select('user_id,app_key,name,status,priority,rank,wf_item_id,updated_at').eq('user_id', owner).limit(LIMIT),
+      readPlans(),
       sb.from(PROGRESS).select('user_id,item_id,name,app_group,list_order,active,wf_priority,five_rank,open_tasks,done_tasks,last_activity').eq('user_id', owner).limit(LIMIT)
     ]);
     for (const r of [plan, wf]) {
       if (r.error) throw r.error;
       if (!Array.isArray(r.data) || r.data.some(row => row.user_id !== owner)) throw Object.assign(new Error('scope'), { code: 'AK_SCOPE' });
     }
-    return { plans: plan.data, wf: wf.data };
+    return { plans: plan.data, wf: wf.data, purposeReady };
   }
 
   // Only these columns ever leave the page, and only for this owner.
   function planRows(owner, rows, field) {
-    if (!['status', 'priority', 'rank', 'wf_item_id', 'add'].includes(field)) throw new Error('Unknown field');
+    if (!['status', 'priority', 'rank', 'wf_item_id', 'add', 'purpose'].includes(field)) throw new Error('Unknown field');
     return rows.map(r => {
       const app_key = String(r.app_key || ''), name = String(r.name || '').trim().slice(0, 80);
       if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(app_key) || !name) throw new Error('Bad app key');
@@ -52,8 +60,16 @@
       if (field === 'priority') row.priority = PRIORITY_LABEL[r.priority] ? r.priority : null;
       if (field === 'rank') row.rank = Number.isInteger(r.rank) && r.rank >= 1 && r.rank <= 999 ? r.rank : null;
       if (field === 'wf_item_id' || field === 'add') row.wf_item_id = r.wf_item_id == null ? null : String(r.wf_item_id).slice(0, 80);
+      if (field === 'purpose') { row.purpose = words(r.purpose); row.links_note = words(r.links_note); }
       return row;
     });
+  }
+  const words = v => String(v || '').trim().slice(0, 1000) || null;
+
+  // Plain text of every purpose, to hand to a chat that has to choose the app for a task.
+  function purposeText(apps) {
+    return apps.filter(a => a.purpose || a.linksNote).map(a => [a.name + (a.purpose ? ': ' + a.purpose : ''),
+      a.linksNote ? '  Links: ' + a.linksNote : ''].filter(Boolean).join('\n')).join('\n');
   }
 
   async function save(sb, owner, rows, field) {
@@ -152,7 +168,8 @@
       const priority = hubPriority || wfPriority;
       return {
         key: a.key, name: a.name, contract: a.contract, stored: !!a.stored || !!planBy.get(a.key),
-        removable: !a.contract && !!planBy.get(a.key) && !(a.item && a.item.five_rank),
+        purpose: p.purpose || '', linksNote: p.links_note || '',
+        removable: !a.contract && !!planBy.get(a.key) && !p.purpose && !p.links_note && !(a.item && a.item.five_rank),
         status: STATUS_LABEL[p.status] ? p.status : null,
         priority, priorityFrom: hubPriority ? 'hub' : wfPriority ? 'wf' : null,
         rank: Number.isInteger(p.rank) ? p.rank : null,
@@ -182,7 +199,8 @@
       wfItems: wf.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))),
       counts: {
         total: out.length, ongoing: out.filter(a => a.status === 'ongoing').length,
-        pending: out.filter(a => !a.contract).length, unset: out.filter(a => !a.status).length
+        pending: out.filter(a => !a.contract).length, unset: out.filter(a => !a.status).length,
+        purposed: out.filter(a => a.purpose).length
       }
     };
   }
@@ -197,7 +215,7 @@
       .map(x => ({ app_key: x.app.key, name: x.app.name, rank: x.rank }));
   }
 
-  const api = { classify, load, save, remove, planRows, build, reorder, normalizeName, close, wfKey, ago,
+  const api = { classify, load, save, purposeText, remove, planRows, build, reorder, normalizeName, close, wfKey, ago,
     STATUS, STATUS_LABEL, PRIORITY, PRIORITY_LABEL, WF_URL };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.AkatsukiAppTree = api;
