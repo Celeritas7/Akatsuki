@@ -159,7 +159,7 @@ def restart_of_the_phone():
 
 def out_of_all_places():
     """With a saved place far away the app is out: it must check about every minute by itself."""
-    tell("--ez place true --ez fix true")
+    tell("--ez place true"); fix()
     until("the out timing starts", lambda: events("MODE")[-1][1] == "out")
     n = db("select count(*) from fixes")[0][0]; time.sleep(5)
     until("two more fixes come without asking", lambda: db("select count(*) from fixes")[0][0] >= n + 2, 200)

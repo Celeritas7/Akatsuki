@@ -236,7 +236,7 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 button("Remove") {
                     AlertDialog.Builder(this@MainActivity).setMessage("Remove ${p.name}?")
-                        .setPositiveButton("Remove") { _, _ -> app.store.removePlace(p.id); draw() }.setNegativeButton("Cancel", null).show()
+                        .setPositiveButton("Remove") { _, _ -> app.store.removePlace(p.id); Control.start(this@MainActivity, LocationService.FIX_NOW); draw() }.setNegativeButton("Cancel", null).show()
                 }.apply { contentDescription = "Remove ${p.name}"; (layoutParams as LinearLayout.LayoutParams).topMargin = 0 }
             })
             box.line()
@@ -373,6 +373,8 @@ class MainActivity : Activity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     val ok = l != null && l.accuracy <= 60
                     if (ok) app.store.addPlace(name.text.toString().trim().ifEmpty { "Place" }, l!!.latitude, l.longitude, 100)
+                    // A new fix now, so that the change counts at once and not at the next planned check.
+                    if (ok) Control.start(this, LocationService.FIX_NOW)
                     Toast.makeText(this, if (ok) "Saved." else "The position is not exact enough. Try near a window.", Toast.LENGTH_LONG).show()
                     if (!isDestroyed) draw()
                 }
