@@ -247,7 +247,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
       <section aria-label="Reminder overview" style="display:flex;flex-direction:column;gap:14px">
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="aka-action primary" onClick="{{ newReminder }}" disabled="{{ reminderDisabled }}">＋ New reminder (General)</button>
-          <sc-if value="{{ isToday }}"><a class="aka-action" href="habits.html" style="text-decoration:none">Habit checklist</a><button type="button" class="aka-action" onClick="{{ openReminders }}">Manage reminders</button></sc-if>
+          <sc-if value="{{ isToday }}"><a class="aka-action" href="habits.html" style="text-decoration:none">Habit checklist</a><a class="aka-action" href="holidays.html" style="text-decoration:none">Holidays</a><button type="button" class="aka-action" onClick="{{ openReminders }}">Manage reminders</button></sc-if>
           <button type="button" class="aka-action" onClick="{{ editReminderSchedules }}" disabled="{{ reminderDisabled }}">Edit schedules</button>
           <button type="button" class="aka-action" onClick="{{ openReminderSettings }}" disabled="{{ reminderDisabled }}">Reminder settings</button>
           <button type="button" class="aka-action" onClick="{{ refreshReminders }}">Refresh</button>
@@ -1196,6 +1196,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
 
     <sc-if value="{{ isHub }}" hint-placeholder-val="{{ false }}">
       <div style="display:flex; flex-direction:column; gap:22px">
+        <section aria-label="Holiday tracker shortcut" class="aka-contract-card"><h2>Holidays</h2><p>Track national holidays and keep a shared source for your apps.</p><a class="aka-action" href="holidays.html">Open Holidays</a></section>
         <section aria-label="Contract registry shortcut" class="aka-contract-card">
           <h2>📜 Contracts registry</h2>
           <p>Manage independent application and service metadata in the dedicated Contracts workspace. Legacy Hub cards, routes and permissions remain separate.</p>
@@ -4043,3 +4044,4 @@ class Component extends DCLogic {
 </script>
 </body>
 </html>
+

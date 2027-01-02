@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0f"><title>Holidays · Akatsuki</title>
+<link rel="icon" href="assets/favicon.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a0a0f;color:#f0f0f5;font:16px/1.5 system-ui,sans-serif}main{max-width:850px;margin:auto;padding:24px 16px 48px}header,.controls{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{margin:0;font-size:1.8rem}h2{font-size:1.1rem}p{color:#b9b9cc}.btn,select{font:inherit;min-height:44px;border:1px solid #505064;border-radius:10px;padding:10px 14px;background:#191923;color:#f0f0f5}.btn{text-decoration:none;cursor:pointer}button:disabled{opacity:.6;cursor:wait}label{display:flex;align-items:center;gap:10px}:focus-visible{outline:2px solid #fdba74;outline-offset:3px}.card{margin-top:20px;padding:18px;background:#14141e;border:1px solid #363646;border-radius:16px}.muted{color:#b9b9cc;font-size:.9rem}#status{min-height:24px}#list{list-style:none;padding:0;margin:0}.holiday{display:grid;grid-template-columns:130px 1fr;gap:12px;padding:14px 0;border-top:1px solid #363646}.holiday time{color:#fdba74}.holiday strong,.holiday small{display:block;overflow-wrap:anywhere}a{color:#fdba74}#summary{margin-top:0}.controls{justify-content:flex-start}#source{overflow-wrap:anywhere}@media(max-width:400px){.holiday{grid-template-columns:1fr;gap:3px}main{padding:16px 12px}}[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<header><h1>Holidays</h1><a class="btn" href="./">← Akatsuki</a></header>
+<p>Japan’s official public holidays, including substitute days off, kept together for your apps.</p>
+<div class="controls"><label for="year">Year <select id="year"></select></label><button class="btn" id="refresh" disabled>Refresh holidays</button></div>
+<p id="status" role="status" aria-live="polite">Loading saved holidays…</p>
+<section class="card" aria-label="Holiday list"><h2 id="summary">Japan · national holidays</h2><p id="updated" class="muted"></p><p id="source" class="muted"></p><ul id="list"></ul><p id="empty">No saved holidays for this year yet.</p></section>
+<p class="muted">Source: Japan Cabinet Office. English labels are translations; the original Japanese names are preserved. Company closures and personal days off are separate from national holidays. Other apps can be connected after this tracker is set up.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0"></script><script src="js/config.js"></script>
+<script type="module" src="js/akatsuki-holidays.mjs"></script>
+</body></html>

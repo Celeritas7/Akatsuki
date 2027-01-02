@@ -4,7 +4,7 @@ try { importScripts('./js/config.js'); } catch (e) { console.warn('[akatsuki sw]
 const CACHE = 'akatsuki-' + (self.AKATSUKI_BUILD || 'dev');
 const DS = '_ds/scriptura-design-system-72b4840c-4eb9-43ac-b161-8ce4436f9707';
 const SHELL = [
-  './', './index.html', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-place-visit.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js', './js/akatsuki-today.js', './js/akatsuki-reminders.js', './js/akatsuki-contract-registry.js', './js/akatsuki-contracts-view.js', './js/akatsuki-app-tree.js', './js/akatsuki-shop-prompt.js', './js/akatsuki-habits.js', './js/akatsuki-story.js', './js/akatsuki-speech.js',
+  './', './index.html', './holidays.html', './js/akatsuki-holidays.mjs', './js/akatsuki-holiday-data.mjs', './support.js', './manifest.json', './js/config.js', './js/akatsuki-client.js', './js/akatsuki-location.js', './js/akatsuki-place-visit.js', './js/akatsuki-broadcast.js', './js/akatsuki-broadcast-panel.js', './js/akatsuki-today.js', './js/akatsuki-reminders.js', './js/akatsuki-contract-registry.js', './js/akatsuki-contracts-view.js', './js/akatsuki-app-tree.js', './js/akatsuki-shop-prompt.js', './js/akatsuki-habits.js', './js/akatsuki-story.js', './js/akatsuki-speech.js',
   DS + '/styles.css', DS + '/_ds_bundle.js', DS + '/tokens/fonts.css', DS + '/tokens/colors.css', DS + '/tokens/typography.css', DS + '/tokens/spacing.css', DS + '/tokens/effects.css',
   './assets/favicon.png', './assets/apple-touch-icon.png', './assets/logo-moon-3a.png', './assets/icon-192.png', './assets/icon-512.png'
 ];
@@ -63,6 +63,25 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const u = new URL(e.request.url);
   if (e.request.mode === 'navigate') {
+    // Public holiday page contains no account/private data; allow its offline shell.
+    if (u.origin === scope.origin && u.pathname === new URL('holidays.html', scope).pathname && !u.search) {
+      e.respondWith((async () => {
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 10000);
+          try {
+            const response = await fetch(e.request, {signal:controller.signal});
+            if (!response.ok) throw new Error('unavailable');
+            try { const cache = await caches.open(CACHE); await cache.put(new URL('holidays.html', scope).href, response.clone()); } catch (_) {}
+            return response;
+          } finally { clearTimeout(timeout); }
+        } catch (_) {
+          const cache = await caches.open(CACHE);
+          return await cache.match(new URL('holidays.html', scope).href) || offlineLaunch();
+        }
+      })());
+      return;
+    }
     // Never cache an OAuth callback URL or serve authenticated-looking cached
     // markup at cold startup. Retry the same URL without stripping its state.
     if (u.origin === scope.origin && (u.pathname === scope.pathname || u.pathname === index.pathname)) {
@@ -118,3 +137,4 @@ self.addEventListener('notificationclick', e => {
     return hub ? hub.focus() : self.clients.openWindow(target.href);
   }));
 });
+
